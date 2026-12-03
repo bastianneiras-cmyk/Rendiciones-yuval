@@ -768,3 +768,36 @@ body.con-nav .toasts { bottom: calc(84px + var(--seguro-abajo)); }
 .tr-chips { display: inline-flex; align-items: center; gap: 6px; }
 .chip-alertas { gap: 4px; background: var(--error-suave); color: var(--error); }
 .chip-alertas .icono { width: 13px; height: 13px; }
+/* ============================================================
+ * Fase 4: PDF de la rendición, exportación y buscador de Revisar
+ * ============================================================ */
+
+.aviso-ok { background: var(--ok-suave); color: var(--ok); }
+
+.tarjeta-pdf { gap: 6px; padding: 14px 16px; }
+.pdf-fila { display: flex; align-items: center; gap: 12px; }
+.pdf-icono {
+  display: grid; place-items: center; width: 40px; height: 40px; flex: none;
+  border-radius: 10px; background: var(--rojo-suave); color: var(--rojo);
+}
+.pdf-texto { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.pdf-fila .btn { flex: none; }
+.pdf-regenerar { align-self: flex-end; padding: 0; }
+.tarjeta-pdf.generando .pdf-icono { animation: pdf-latido 1.2s ease-in-out infinite; }
+@keyframes pdf-latido { 50% { opacity: .45; } }
+.botones-pdf { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
+.buscador { position: relative; display: block; margin-top: -4px; }
+.buscador .icono {
+  position: absolute; left: 12px; top: 50%; transform: translateY(-50%);
+  width: 18px; height: 18px; color: var(--texto-sec); pointer-events: none;
+}
+.buscador input[type=search] { padding-left: 38px; }
+
+.form-exportar { display: flex; flex-direction: column; gap: 16px; }
+.checks-fila { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.rango-rapido { display: flex; gap: 8px; flex-wrap: wrap; }
+.rango-rapido .filtro { cursor: pointer; font-family: inherit; }
+.submenu a.submenu-extra { border-top: 1px solid var(--borde); border-radius: 0 0 8px 8px; margin-top: 4px; justify-content: flex-start; }
+.submenu-extra span { display: inline-flex; align-items: center; gap: 8px; }
+.submenu-extra .icono { width: 18px; height: 18px; }

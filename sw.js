@@ -4,7 +4,7 @@
  * Las llamadas a Apps Script (otro dominio, POST) nunca se cachean.
  * Al publicar cambios, sube VERSION para forzar la actualización.
  */
-const VERSION = 'rendiciones-v1.3.0-fase3';
+const VERSION = 'rendiciones-v1.4.0-fase4';
 const ARCHIVOS = [
   './',
   './index.html',
@@ -20,6 +20,7 @@ const ARCHIVOS = [
   './js/firma.js',
   './js/captura.js',
   './js/admin.js',
+  './js/exportar.js',
   './img/logo-yuval.png',
   './img/icono-192.png',
   './img/icono-512.png'

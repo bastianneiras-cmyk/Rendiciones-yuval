@@ -154,6 +154,7 @@ export function vistaRevisar(raiz, ctx, estadoRuta = '') {
     base: '#/revisar',
     filtro: filtro === 'Todas' ? '' : filtro,
     conTrabajador: true,
+    exportar: true,
     rutaTodas: '#/revisar/Todas',
     estados: ESTADOS_REND.filter((e) => e !== 'Borrador')   // los borradores son del trabajador
   });
@@ -170,8 +171,16 @@ async function vistaListado(raiz, ctx, op) {
 
   raiz.innerHTML = `
     ${op.volver ? `<a class="volver" href="${op.volver.href}">${icono('atras')} ${esc(op.volver.texto)}</a>` : ''}
-    <div class="encabezado-vista"><h1>${esc(op.titulo)}</h1></div>
+    <div class="encabezado-vista">
+      <h1>${esc(op.titulo)}</h1>
+      ${op.exportar ? `<a class="btn btn-secundario btn-chico" href="#/exportar">${icono('descarga')} Exportar</a>` : ''}
+    </div>
     ${op.sinFiltros ? '' : `<nav class="filtros" aria-label="Filtrar por estado">${chips(conteos[op.clave])}</nav>`}
+    ${op.conTrabajador ? `
+      <label class="buscador">
+        ${icono('buscar')}
+        <input type="search" name="buscar" placeholder="Buscar por trabajador, RUT o N°" autocomplete="off" value="${esc(busquedaRevisar)}" aria-label="Buscar rendiciones">
+      </label>` : ''}
     <div id="lista">${esqueleto(3)}</div>`;
   raiz.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-nueva]');
@@ -189,7 +198,7 @@ async function vistaListado(raiz, ctx, op) {
   }
 
   const cont = raiz.querySelector('#lista');
-  const visibles = filtro ? lista.filter((r) => r.estado === filtro) : lista;
+  const delEstado = filtro ? lista.filter((r) => r.estado === filtro) : lista;
   if (!lista.length && !op.conTrabajador) {
     cont.innerHTML = `
       <div class="vacio">
@@ -199,15 +208,39 @@ async function vistaListado(raiz, ctx, op) {
       </div>`;
     return;
   }
-  if (!visibles.length) {
-    cont.innerHTML = `
-      <div class="vacio vacio-chico">
-        ${icono('documento', 'icono-grande')}
-        <p>${filtro ? `No hay rendiciones en estado <strong>${esc(filtro)}</strong>.` : 'No hay rendiciones.'}</p>
-      </div>`;
-    return;
-  }
-  cont.innerHTML = `<ul class="lista-rend">${visibles.map((r) => tarjetaRendicion(r, op.conTrabajador)).join('')}</ul>`;
+
+  const pintar = () => {
+    const q = op.conTrabajador ? busquedaRevisar : '';
+    const visibles = q ? delEstado.filter((r) => coincideBusqueda(r, q)) : delEstado;
+    if (!visibles.length) {
+      cont.innerHTML = `
+        <div class="vacio vacio-chico">
+          ${icono('documento', 'icono-grande')}
+          <p>${q ? `Sin resultados para <strong>${esc(q)}</strong>${filtro ? ` en ${esc(PLURAL_ESTADO[filtro]?.toLowerCase() || filtro)}` : ''}.`
+            : filtro ? `No hay rendiciones en estado <strong>${esc(filtro)}</strong>.` : 'No hay rendiciones.'}</p>
+        </div>`;
+      return;
+    }
+    cont.innerHTML = `<ul class="lista-rend">${visibles.map((r) => tarjetaRendicion(r, op.conTrabajador)).join('')}</ul>`;
+  };
+  pintar();
+  raiz.querySelector('[name=buscar]')?.addEventListener('input', (e) => {
+    busquedaRevisar = e.target.value.trim();
+    pintar();
+  });
+}
+
+/** Texto del buscador de Revisar (se mantiene al volver desde el detalle durante la sesión). */
+let busquedaRevisar = '';
+
+/** Busca por nombre del trabajador (sin tildes), RUT (con o sin puntos) o N° de rendición. */
+function coincideBusqueda(r, q) {
+  const plano = (s) => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+  const texto = plano(q);
+  const digitos = q.replace(/[^\dkK]/g, '').toLowerCase();
+  if (plano(r.nombre_trabajador).includes(texto)) return true;
+  if (/^\d+$/.test(q) && String(r.n_rendicion) === q) return true;
+  return digitos.length >= 3 && String(r.rut_trabajador || '').replace(/[^\dkK]/g, '').toLowerCase().includes(digitos);
 }
 
 /** Crea una rendición nueva (o abre el borrador vacío que ya exista). La usa también el botón "+". */
@@ -280,9 +313,12 @@ export async function vistaRendicion(raiz, ctx, id) {
     if (accion === 'nuevo-abono') formAbono(det, null, actualizar);
     if (accion === 'editar-abono') formAbono(det, det.abonos.find((a) => a.id === idItem), actualizar);
     if (accion === 'enviar') formEnviar(det, actualizar);
-    if (accion === 'aprobar') formAprobar(det, actualizar);
+    // Al aprobar o pagar se genera el PDF (al pagar, de nuevo, para que incluya la fecha de pago)
+    if (accion === 'aprobar') formAprobar(det, (nuevo) => { actualizar(nuevo); generarPdf(raiz, nuevo, actualizar, true); });
     if (accion === 'rechazar') formRechazar(det, actualizar);
-    if (accion === 'pagar') formPagar(det, actualizar);
+    if (accion === 'pagar') formPagar(det, (nuevo) => { actualizar(nuevo); generarPdf(raiz, nuevo, actualizar, true); });
+    if (accion === 'generar-pdf') generarPdf(raiz, det, actualizar, false);
+    if (accion === 'ver-pdf') verPdf(det.rendicion);
     if (accion === 'relacion') relacionar(det, el, actualizar);
     if (accion === 'alerta') resolverAlerta(el, actualizar);
     if (accion === 'ver-respaldo') {
@@ -413,6 +449,8 @@ function htmlDetalle({ rendicion: r, lineas, abonos, sugerencias = [], alertas =
             : 'Sin abonos.'}</p>`}
     </section>
 
+    ${htmlPdf(r, admin)}
+
     ${editable
       ? `<div class="barra-accion">
            <button type="button" class="btn btn-primario btn-bloque btn-grande" data-accion="enviar" ${lineas.length ? '' : 'disabled'}>
@@ -448,6 +486,95 @@ function htmlAccionesAdmin(r, sugerencias, alertasAbiertas = []) {
       </div>`;
   }
   return '';
+}
+
+/* ============================================================
+ * PDF de la rendición (Fase 4)
+ * ============================================================ */
+
+const ESTADOS_CON_PDF = ['Aprobada', 'Pagada'];
+
+/** Tarjeta "PDF de la rendición": ver/descargar (dueño y admin) y generar (admin). */
+function htmlPdf(r, admin) {
+  if (!ESTADOS_CON_PDF.includes(r.estado)) return '';
+  const hay = !!r.pdf_file_id;
+  const texto = hay
+    ? 'Mismo formato del Excel, con la firma y las fotos de respaldo.'
+    : admin ? 'Aún no está generado.' : 'Control de Gestión lo generará en breve.';
+  return `
+    <section class="seccion tarjeta tarjeta-pdf" data-pdf>
+      <div class="pdf-fila">
+        <span class="pdf-icono" aria-hidden="true">${icono('documento')}</span>
+        <div class="pdf-texto">
+          <strong>PDF de la rendición</strong>
+          <span class="sutil texto-chico" data-pdf-estado>${texto}</span>
+        </div>
+        ${hay
+          ? `<button type="button" class="btn btn-primario btn-chico" data-accion="ver-pdf">${icono('descarga')} Ver PDF</button>`
+          : admin ? `<button type="button" class="btn btn-primario btn-chico" data-accion="generar-pdf">Generar PDF</button>` : ''}
+      </div>
+      ${hay && admin ? '<button type="button" class="btn-enlace texto-chico pdf-regenerar" data-accion="generar-pdf">Generar de nuevo</button>' : ''}
+    </section>`;
+}
+
+/**
+ * Admin: genera el PDF (tarda unos segundos: Drive arma el documento con las fotos).
+ * automatico = true cuando se llama justo después de aprobar o pagar.
+ */
+async function generarPdf(raiz, det, actualizar, automatico) {
+  const r = det.rendicion;
+  if (!ESTADOS_CON_PDF.includes(r.estado)) return;
+  const caja = raiz.querySelector('[data-pdf]');
+  if (caja) {
+    caja.classList.add('generando');
+    caja.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    const btn = caja.querySelector('.btn');
+    if (btn) cargando(btn, true);
+    caja.querySelector('[data-pdf-estado]').textContent = 'Generando el PDF con las fotos de respaldo… puede tardar hasta un minuto.';
+  }
+  try {
+    const nuevo = await api('pdf.generar', { id: r.id }, { tiempoMaximo: 240000 });
+    if (raiz.isConnected) actualizar(nuevo);
+    const omitidas = nuevo.pdf?.fotos_omitidas || 0;
+    toast(omitidas
+      ? `PDF generado. ${omitidas === 1 ? '1 respaldo no se incluyó' : omitidas + ' respaldos no se incluyeron'} en el PDF (siguen en Drive).`
+      : 'PDF generado.');
+  } catch (err) {
+    if (raiz.isConnected) actualizar(det);
+    toast(automatico
+      ? `La rendición quedó ${r.estado.toLowerCase()}, pero no se pudo generar el PDF: ${err.message} Usa "Generar PDF" para reintentar.`
+      : err.message, 'error');
+  }
+}
+
+/** Descarga el PDF y ofrece abrirlo o guardarlo. */
+async function verPdf(r) {
+  let url = null;
+  const m = abrirModal({
+    titulo: `PDF rendición N° ${r.n_rendicion}`,
+    cuerpo: `<div class="visor"><div class="esqueleto" aria-label="Cargando"><div class="esq-bloque"></div></div></div>`,
+    alCerrar: () => { if (url) setTimeout(() => URL.revokeObjectURL(url), 60000); }
+  });
+  const visor = m.el.querySelector('.visor');
+  try {
+    const d = await api('pdf.ver', { id: r.id }, { tiempoMaximo: 120000 });
+    const bytes = Uint8Array.from(atob(d.datos), (c) => c.charCodeAt(0));
+    url = URL.createObjectURL(new Blob([bytes], { type: d.mime }));
+    // En el simulador local el "PDF" es el HTML del formato
+    const nombre = d.mime === 'application/pdf' ? d.nombre : d.nombre.replace(/\.\w+$/, '') + '.html';
+    const mb = bytes.length / 1048576;
+    visor.innerHTML = `
+      <div class="vacio vacio-chico">
+        ${icono('documento', 'icono-grande')}
+        <p><strong>${esc(nombre)}</strong><br><span class="sutil">${mb >= 0.1 ? mb.toFixed(1).replace('.', ',') + ' MB' : Math.max(1, Math.round(bytes.length / 1024)) + ' KB'}</span></p>
+        <div class="botones-pdf">
+          <a class="btn btn-primario" href="${url}" target="_blank" rel="noopener">${icono('ojo')} Abrir</a>
+          <a class="btn btn-secundario" href="${url}" download="${esc(nombre)}">${icono('descarga')} Descargar</a>
+        </div>
+      </div>`;
+  } catch (err) {
+    visor.innerHTML = `<p class="aviso aviso-alerta">${icono('alerta')}<span>${esc(err.message)}</span></p>`;
+  }
 }
 
 /** Pre-relaciones voucher ↔ factura/boleta que el admin confirma o descarta. */

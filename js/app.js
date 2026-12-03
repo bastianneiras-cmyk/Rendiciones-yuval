@@ -10,6 +10,7 @@ import { api } from './api.js';
 import { vistaLogin, vistaCambiarPin, cerrarSesion } from './auth.js';
 import { vistaListaRendiciones, vistaRevisar, vistaRendicion, nuevaRendicion, conteosPorEstado, cargarConteos, ESTADOS_REND } from './rendicion.js';
 import { vistaUsuarios } from './admin.js';
+import { vistaExportar } from './exportar.js';
 import { esc, iniciales, icono, toast } from './utils.js';
 
 const RUTAS = [
@@ -17,6 +18,7 @@ const RUTAS = [
   { patron: /^#\/cambiar-pin$/, vista: vistaCambiarPin },
   { patron: /^#\/rendiciones(?:\/(\w+))?$/, vista: vistaListaRendiciones },
   { patron: /^#\/revisar(?:\/(\w+))?$/, vista: vistaRevisar, rol: 'admin', seccion: 'revisar' },
+  { patron: /^#\/exportar$/, vista: vistaExportar, rol: 'admin', seccion: 'revisar' },
   { patron: /^#\/rendicion\/([\w-]+)$/, vista: vistaRendicion },
   { patron: /^#\/admin\/usuarios$/, vista: vistaUsuarios, rol: 'admin', seccion: 'usuarios' }
 ];
@@ -153,7 +155,10 @@ function abrirSubmenu(id, boton) {
         const texto = e === 'Enviada' ? 'Por revisar (Enviadas)' : e + 's';
         return enlace(href, texto, cuenta ? cuenta[e] || 0 : null, actual === href || (e === 'Enviada' && actual === base));
       }).join('')}
-      ${enlace(todas, 'Todas', cuenta ? cuenta.Todas : null, actual === todas)}`;
+      ${enlace(todas, 'Todas', cuenta ? cuenta.Todas : null, actual === todas)}
+      <a role="menuitem" href="#/exportar" class="submenu-extra ${actual === '#/exportar' ? 'activo' : ''}">
+        <span>${icono('descarga')} Exportar a Excel</span>
+      </a>`;
   } else if (id === 'cuenta') {
     sub.innerHTML = `
       <div class="submenu-cab"><strong>${esc(u.nombre)}</strong><span>${esc(u.roles.join(' · '))}</span></div>
