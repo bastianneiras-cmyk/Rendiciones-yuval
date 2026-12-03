@@ -333,6 +333,7 @@ export async function vistaRendicion(raiz, ctx, id) {
     if (accion === 'pagar') formPagar(det, (nuevo) => { actualizar(nuevo); generarPdf(raiz, nuevo, actualizar, true); });
     if (accion === 'generar-pdf') generarPdf(raiz, det, actualizar, false);
     if (accion === 'ver-pdf') verPdf(det.rendicion);
+    if (accion === 'previa-pdf') verPdf(det.rendicion, true);
     if (accion === 'relacion') relacionar(det, el, actualizar);
     if (accion === 'alerta') resolverAlerta(el, actualizar);
     if (accion === 'ver-respaldo') {
@@ -510,6 +511,20 @@ const ESTADOS_CON_PDF = ['Aprobada', 'Pagada'];
 
 /** Tarjeta "PDF de la rendición": ver/descargar (dueño y admin) y generar (admin). */
 function htmlPdf(r, admin) {
+  // Enviada: el admin puede ver un PDF de revisión antes de aprobar (se arma en el momento, no se guarda)
+  if (r.estado === 'Enviada' && admin) {
+    return `
+      <section class="seccion tarjeta tarjeta-pdf" data-pdf>
+        <div class="pdf-fila">
+          <span class="pdf-icono" aria-hidden="true">${icono('documento')}</span>
+          <div class="pdf-texto">
+            <strong>PDF para revisar</strong>
+            <span class="sutil texto-chico">Mismo formato del Excel, con la firma y las fotos. Indica que está pendiente de aprobación.</span>
+          </div>
+          <button type="button" class="btn btn-primario btn-chico" data-accion="previa-pdf">${icono('descarga')} Ver PDF</button>
+        </div>
+      </section>`;
+  }
   if (!ESTADOS_CON_PDF.includes(r.estado)) return '';
   const hay = !!r.pdf_file_id;
   const texto = hay
@@ -561,17 +576,25 @@ async function generarPdf(raiz, det, actualizar, automatico) {
   }
 }
 
-/** Descarga el PDF y ofrece abrirlo o guardarlo. */
-async function verPdf(r) {
+/**
+ * Descarga el PDF y ofrece abrirlo o guardarlo.
+ * previa = true: PDF de revisión de una rendición enviada (se arma en el momento; tarda más).
+ */
+async function verPdf(r, previa = false) {
   let url = null;
   const m = abrirModal({
-    titulo: `PDF rendición N° ${r.n_rendicion}`,
-    cuerpo: `<div class="visor"><div class="esqueleto" aria-label="Cargando"><div class="esq-bloque"></div></div></div>`,
+    titulo: `${previa ? 'PDF para revisar' : 'PDF rendición'} N° ${r.n_rendicion}`,
+    cuerpo: `<div class="visor">${previa
+      ? `<div class="vacio vacio-chico"><span class="spinner"></span><p class="sutil">Armando el PDF con las fotos de respaldo… puede tardar hasta un minuto.</p></div>`
+      : '<div class="esqueleto" aria-label="Cargando"><div class="esq-bloque"></div></div>'}</div>`,
     alCerrar: () => { if (url) setTimeout(() => URL.revokeObjectURL(url), 60000); }
   });
   const visor = m.el.querySelector('.visor');
   try {
-    const d = await api('pdf.ver', { id: r.id }, { tiempoMaximo: 120000 });
+    const d = previa
+      ? await api('pdf.previa', { id: r.id }, { tiempoMaximo: 240000 })
+      : await api('pdf.ver', { id: r.id }, { tiempoMaximo: 120000 });
+    if (!m.el.isConnected) return;
     const bytes = Uint8Array.from(atob(d.datos), (c) => c.charCodeAt(0));
     url = URL.createObjectURL(new Blob([bytes], { type: d.mime }));
     // En el simulador local el "PDF" es el HTML del formato
