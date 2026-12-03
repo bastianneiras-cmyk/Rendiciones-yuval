@@ -1,10 +1,11 @@
 /**
  * Service worker: deja la app instalable y permite abrirla sin señal.
- * Estrategia: archivos propios desde caché y actualización en segundo plano.
- * Las llamadas a Apps Script (otro dominio, POST) nunca se cachean.
- * Al publicar cambios, sube VERSION para forzar la actualización.
+ * Estrategia: primero la red (así cada publicación se ve al abrir la app) y, sin señal o si la red
+ * tarda más de 4 s, la copia guardada. Las llamadas a Apps Script (otro dominio, POST) nunca se cachean.
+ * Al publicar cambios, sube VERSION: la app se recarga sola cuando el service worker nuevo toma el control.
  */
-const VERSION = 'rendiciones-v1.5.1-previa';
+const VERSION = 'rendiciones-v1.5.2-pdf';
+const ESPERA_RED_MS = 4000;
 const ARCHIVOS = [
   './',
   './index.html',
@@ -27,7 +28,12 @@ const ARCHIVOS = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(VERSION).then((c) => c.addAll(ARCHIVOS)).then(() => self.skipWaiting()));
+  // cache: 'reload' evita guardar copias viejas desde la caché HTTP del navegador
+  e.waitUntil(
+    caches.open(VERSION)
+      .then((c) => c.addAll(ARCHIVOS.map((u) => new Request(u, { cache: 'reload' }))))
+      .then(() => self.skipWaiting())
+  );
 });
 
 self.addEventListener('activate', (e) => {
@@ -43,14 +49,24 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
   e.respondWith(
     caches.open(VERSION).then(async (cache) => {
-      const enCache = await cache.match(req, { ignoreSearch: true });
-      const red = fetch(req)
-        .then((resp) => {
-          if (resp.ok) cache.put(req, resp.clone());
-          return resp;
-        })
-        .catch(() => enCache || Response.error());
-      return enCache || red;
+      const red = fetch(req, { cache: 'no-cache' }).then((resp) => {
+        if (resp.ok) cache.put(req, resp.clone());
+        return resp;
+      });
+      red.catch(() => { /* sin señal: se maneja abajo */ });
+      const guardada = () => cache.match(req, { ignoreSearch: true });
+      try {
+        // Red primero; si tarda demasiado (señal débil) se usa la copia guardada, si existe
+        return await Promise.race([
+          red,
+          new Promise((resolver, rechazar) => setTimeout(async () => {
+            const c = await guardada();
+            if (c) resolver(c); else red.then(resolver, rechazar);
+          }, ESPERA_RED_MS))
+        ]);
+      } catch {
+        return (await guardada()) || Response.error();
+      }
     })
   );
 });

@@ -391,7 +391,20 @@ if (estado.sesion) {
 }
 
 if ('serviceWorker' in navigator && !window.CONFIG.MODO_LOCAL) {
-  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('Service worker no registrado', e));
+  // Si ya había una versión instalada y llega una nueva, se recarga una vez para usarla de inmediato
+  // (no se recarga con un formulario o una ventana abierta: se espera a la próxima navegación).
+  const habiaVersion = !!navigator.serviceWorker.controller;
+  let recargando = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!habiaVersion || recargando) return;
+    recargando = true;
+    const recargar = () => location.reload();
+    if (document.body.classList.contains('con-modal')) window.addEventListener('hashchange', recargar, { once: true });
+    else recargar();
+  });
+  navigator.serviceWorker.register('sw.js')
+    .then((reg) => reg.update())
+    .catch((e) => console.warn('Service worker no registrado', e));
 }
 
 navegar();

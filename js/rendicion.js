@@ -334,6 +334,7 @@ export async function vistaRendicion(raiz, ctx, id) {
     if (accion === 'generar-pdf') generarPdf(raiz, det, actualizar, false);
     if (accion === 'ver-pdf') verPdf(det.rendicion);
     if (accion === 'previa-pdf') verPdf(det.rendicion, true);
+    if (accion === 'pdf-cab') pdfDesdeCabecera(raiz, det, actualizar);
     if (accion === 'relacion') relacionar(det, el, actualizar);
     if (accion === 'alerta') resolverAlerta(el, actualizar);
     if (accion === 'ver-respaldo') {
@@ -405,7 +406,10 @@ function htmlDetalle({ rendicion: r, lineas, abonos, sugerencias = [], alertas =
           <p class="sobretitulo">Rendición de gastos</p>
           <h1 class="cab-numero">N° ${esc(r.n_rendicion)}</h1>
         </div>
-        ${chipEstado(r.estado)}
+        <div class="cab-rend-lado">
+          ${chipEstado(r.estado)}
+          ${hayPdf(r, lineas) ? `<button type="button" class="btn btn-secundario btn-chico btn-pdf-cab" data-accion="pdf-cab">${icono('descarga')} PDF</button>` : ''}
+        </div>
       </div>
       <dl class="datos">
         <div class="datos-ancho"><dt>Nombre</dt><dd>${esc(r.nombre_trabajador)}</dd></div>
@@ -464,7 +468,7 @@ function htmlDetalle({ rendicion: r, lineas, abonos, sugerencias = [], alertas =
             : 'Sin abonos.'}</p>`}
     </section>
 
-    ${htmlPdf(r, admin)}
+    ${htmlPdf(r, admin, lineas)}
 
     ${editable
       ? `<div class="barra-accion">
@@ -509,23 +513,38 @@ function htmlAccionesAdmin(r, sugerencias, alertasAbiertas = []) {
 
 const ESTADOS_CON_PDF = ['Aprobada', 'Pagada'];
 
+/** ¿Hay algún PDF para mostrar? Oficial (aprobada/pagada) o de revisión (si tiene documentos). */
+function hayPdf(r, lineas) {
+  if (ESTADOS_CON_PDF.includes(r.estado)) return !!r.pdf_file_id || tieneRol('admin');
+  return lineas.length > 0;
+}
+
+/** Botón "PDF" de la cabecera: abre el PDF oficial, lo genera (admin) o muestra el de revisión. */
+function pdfDesdeCabecera(raiz, det, actualizar) {
+  const r = det.rendicion;
+  if (!ESTADOS_CON_PDF.includes(r.estado)) return verPdf(r, true);
+  if (r.pdf_file_id) return verPdf(r);
+  if (tieneRol('admin')) return generarPdf(raiz, det, actualizar, false);
+  toast('Control de Gestión generará el PDF en breve.');
+}
+
 /** Tarjeta "PDF de la rendición": ver/descargar (dueño y admin) y generar (admin). */
-function htmlPdf(r, admin) {
-  // Enviada: el admin puede ver un PDF de revisión antes de aprobar (se arma en el momento, no se guarda)
-  if (r.estado === 'Enviada' && admin) {
+function htmlPdf(r, admin, lineas = []) {
+  // Antes de aprobar: PDF de revisión (se arma en el momento, no se guarda en Drive)
+  if (!ESTADOS_CON_PDF.includes(r.estado)) {
+    if (!lineas.length) return '';
     return `
       <section class="seccion tarjeta tarjeta-pdf" data-pdf>
         <div class="pdf-fila">
           <span class="pdf-icono" aria-hidden="true">${icono('documento')}</span>
           <div class="pdf-texto">
-            <strong>PDF para revisar</strong>
-            <span class="sutil texto-chico">Mismo formato del Excel, con la firma y las fotos. Indica que está pendiente de aprobación.</span>
+            <strong>${admin && r.estado === 'Enviada' ? 'PDF para revisar' : 'PDF de la rendición'}</strong>
+            <span class="sutil texto-chico">Mismo formato del Excel, con la firma y las fotos. Indica que está pendiente de aprobación; el PDF oficial se genera al aprobarla.</span>
           </div>
           <button type="button" class="btn btn-primario btn-chico" data-accion="previa-pdf">${icono('descarga')} Ver PDF</button>
         </div>
       </section>`;
   }
-  if (!ESTADOS_CON_PDF.includes(r.estado)) return '';
   const hay = !!r.pdf_file_id;
   const texto = hay
     ? 'Mismo formato del Excel, con la firma y las fotos de respaldo.'
@@ -583,7 +602,7 @@ async function generarPdf(raiz, det, actualizar, automatico) {
 async function verPdf(r, previa = false) {
   let url = null;
   const m = abrirModal({
-    titulo: `${previa ? 'PDF para revisar' : 'PDF rendición'} N° ${r.n_rendicion}`,
+    titulo: `${previa ? 'PDF de revisión' : 'PDF rendición'} N° ${r.n_rendicion}`,
     cuerpo: `<div class="visor">${previa
       ? `<div class="vacio vacio-chico"><span class="spinner"></span><p class="sutil">Armando el PDF con las fotos de respaldo… puede tardar hasta un minuto.</p></div>`
       : '<div class="esqueleto" aria-label="Cargando"><div class="esq-bloque"></div></div>'}</div>`,

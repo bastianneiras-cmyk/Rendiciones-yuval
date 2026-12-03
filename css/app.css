@@ -933,3 +933,7 @@ body.con-nav .toasts { bottom: calc(84px + var(--seguro-abajo)); }
   body.lateral-contraida .lat-cuenta { justify-content: center; padding: 7px 0; }
   body.lateral-contraida .lat-menu { right: auto; width: 210px; }
 }
+
+/* Botón "PDF" en la cabecera del detalle */
+.cab-rend-lado { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; flex: none; }
+.btn-pdf-cab .icono { width: 16px; height: 16px; }
