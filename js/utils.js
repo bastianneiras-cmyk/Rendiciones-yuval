@@ -248,6 +248,7 @@ const ICONOS = {
   cerrar: '<path d="M6 6l12 12M18 6L6 18"/>',
   mas: '<path d="M12 5v14M5 12h14"/>',
   atras: '<path d="M15 18l-6-6 6-6"/>',
+  casa: '<path d="M3.5 11L12 4l8.5 7"/><path d="M5.5 9.5V20h4.5v-5.5h4V20h4.5V9.5"/>',
   derecha: '<path d="M9 18l6-6-6-6"/>',
   enviar: '<path d="M4 12l16-8-6 16-2-7-8-1z"/>',
   usuario: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',

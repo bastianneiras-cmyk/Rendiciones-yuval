@@ -44,8 +44,10 @@ function contarPorEstado(lista) {
 
 /** Nombre en plural de cada estado, para menús y títulos. */
 const PLURAL_ESTADO = { Borrador: 'Borradores', Enviada: 'Enviadas', Aprobada: 'Aprobadas', Pagada: 'Pagadas', Rechazada: 'Rechazadas' };
-/** Estados que muestra el panel "Mis rendiciones" (los borradores quedan en "Todas"). */
-const ESTADOS_PANEL = ['Enviada', 'Aprobada', 'Pagada', 'Rechazada'];
+/** Estados que despliega el panel "Mis rendiciones" (más "Todas" al final). */
+const ESTADOS_PANEL = ['Borrador', 'Enviada', 'Aprobada', 'Pagada', 'Rechazada'];
+/** El panel parte cerrado; si el usuario lo abre, sigue abierto al volver durante la sesión. */
+let panelMiasAbierto = false;
 
 /**
  * Mis rendiciones. Sin estado en la ruta muestra el panel con los estados;
@@ -66,43 +68,72 @@ export function vistaListaRendiciones(raiz, ctx, estadoRuta = '') {
   });
 }
 
-/** Panel central: "Mis rendiciones" y, debajo, sus estados con la cantidad de cada uno. */
+/**
+ * Panel central: botón desplegable "Mis rendiciones"; al tocarlo muestra sus estados
+ * (Borradores … Rechazadas y Todas) con la cantidad de cada uno.
+ */
 async function vistaPanelMias(raiz, ctx) {
-  const pintar = (cuenta) => {
-    const fila = (href, texto, n, clase) => `
-      <li>
-        <a class="panel-estado" href="${href}">
-          <span class="punto-estado ${clase}" aria-hidden="true"></span>
-          <span class="panel-estado-texto">${texto}</span>
-          ${cuenta ? `<span class="panel-n">${n || 0}</span>` : '<span class="panel-n panel-n-cargando" aria-hidden="true"></span>'}
-          ${icono('derecha', 'panel-flecha')}
-        </a>
-      </li>`;
-    return `
-      <section class="panel-mias tarjeta" aria-labelledby="titulo-mias">
-        <div class="panel-cab">
+  const fila = (estado, texto, clase) => `
+    <li>
+      <a class="panel-estado" href="#/rendiciones/${estado}">
+        <span class="punto-estado ${clase}" aria-hidden="true"></span>
+        <span class="panel-estado-texto">${texto}</span>
+        <span class="panel-n panel-n-cargando" data-n="${estado}"></span>
+        ${icono('derecha', 'panel-flecha')}
+      </a>
+    </li>`;
+  raiz.innerHTML = `
+    <section class="panel-mias tarjeta ${panelMiasAbierto ? 'abierto' : ''}">
+      <h1 class="panel-titulo">
+        <button type="button" class="panel-cab" aria-expanded="${panelMiasAbierto}" aria-controls="estados-mias">
           <span class="panel-cab-icono">${icono('documento')}</span>
-          <h1 id="titulo-mias">Mis rendiciones</h1>
+          <span class="panel-cab-texto">Mis rendiciones</span>
+          <span class="panel-n panel-n-cargando" data-n="Todas" aria-hidden="true"></span>
+          ${icono('derecha', 'panel-chevron')}
+        </button>
+      </h1>
+      <div class="panel-cuerpo" id="estados-mias">
+        <div class="panel-cuerpo-interior">
+          <ul class="panel-estados">
+            ${ESTADOS_PANEL.map((e) => fila(e, PLURAL_ESTADO[e], 'punto-' + e.toLowerCase())).join('')}
+            ${fila('Todas', 'Todas', 'punto-todas')}
+          </ul>
         </div>
-        <ul class="panel-estados">
-          ${ESTADOS_PANEL.map((e) => fila(`#/rendiciones/${e}`, PLURAL_ESTADO[e], cuenta && cuenta[e], 'punto-' + e.toLowerCase())).join('')}
-          ${fila('#/rendiciones/Todas', 'Todas', cuenta && cuenta.Todas, 'punto-todas')}
-        </ul>
-      </section>
-      ${cuenta && !cuenta.Todas ? `
-        <div class="vacio vacio-chico">
-          <p><strong>Aún no tienes rendiciones.</strong><br>Toca el botón <strong>+</strong> para crear una y agregar tus boletas, facturas, peajes y vouchers.</p>
-          <button type="button" class="btn btn-primario" data-nueva>${icono('mas')} Crear mi primera rendición</button>
-        </div>` : ''}`;
-  };
-  raiz.innerHTML = pintar(conteos.mias);
+      </div>
+    </section>
+    <div id="vacio-mias"></div>`;
+
+  const panel = raiz.querySelector('.panel-mias');
+  const cuerpo = raiz.querySelector('.panel-cuerpo');
+  const cab = raiz.querySelector('.panel-cab');
+  // Cerrado, los enlaces no deben recibir foco con el teclado
+  cuerpo.inert = !panelMiasAbierto;
+  cab.addEventListener('click', () => {
+    panelMiasAbierto = !panelMiasAbierto;
+    panel.classList.toggle('abierto', panelMiasAbierto);
+    cab.setAttribute('aria-expanded', String(panelMiasAbierto));
+    cuerpo.inert = !panelMiasAbierto;
+  });
   raiz.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-nueva]');
     if (btn) nuevaRendicion(btn);
   });
+
+  const llenar = (cuenta) => {
+    raiz.querySelectorAll('[data-n]').forEach((el) => {
+      el.textContent = cuenta[el.dataset.n] || 0;
+      el.classList.remove('panel-n-cargando');
+    });
+    raiz.querySelector('#vacio-mias').innerHTML = cuenta.Todas ? '' : `
+      <div class="vacio vacio-chico">
+        <p><strong>Aún no tienes rendiciones.</strong><br>Toca el botón <strong>+</strong> para crear una y agregar tus boletas, facturas, peajes y vouchers.</p>
+        <button type="button" class="btn btn-primario" data-nueva>${icono('mas')} Crear mi primera rendición</button>
+      </div>`;
+  };
+  if (conteos.mias) llenar(conteos.mias);
   const cuenta = await cargarConteos('mias');
   if (!ctx.esVigente()) return;
-  raiz.innerHTML = pintar(cuenta);
+  llenar(cuenta);
 }
 
 /** Revisar (admin): rendiciones de todos. Sin estado en la ruta muestra las Enviadas (por revisar). */

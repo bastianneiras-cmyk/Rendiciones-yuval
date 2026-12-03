@@ -77,10 +77,7 @@ function pintarBarra(oculta) {
   const u = estado.sesion.usuario;
   barra.innerHTML = `
     <div class="barra-interior">
-      <a class="barra-logo" href="#/rendiciones" aria-label="Inicio">
-        <img src="img/logo-yuval.png" alt="Yuval SpA" width="83" height="34">
-        <span class="barra-titulo">Rendiciones</span>
-      </a>
+      <a class="barra-inicio" href="#/rendiciones">${icono('casa')}<span>Inicio</span></a>
       <span class="avatar avatar-chico" title="${esc(u.nombre)}" aria-hidden="true">${esc(iniciales(u.nombre))}</span>
     </div>`;
 }
