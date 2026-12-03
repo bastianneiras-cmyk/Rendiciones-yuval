@@ -10,6 +10,6 @@
   window.CONFIG = {
     API_URL: 'https://script.google.com/macros/s/AKfycbxw33q-HxB94X1L3Am19mdurcDIXqlG7lih434xcaqhVyiZCMmbRNOaiecCWf-xD1eSFA/exec',
     MODO_LOCAL: local && !new URLSearchParams(location.search).has('remoto'),
-    VERSION: '1.1.0-fase2'
+    VERSION: '1.1.2-fase2'
   };
 })();

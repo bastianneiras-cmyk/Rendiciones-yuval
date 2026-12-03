@@ -430,6 +430,7 @@ function borrarBorrador(clave) {
 
 const TIPO_POR_DTE = { 33: 'FAC', 34: 'FAC', 39: 'BOL', 41: 'BOL' };
 const CONFIANZA_MINIMA_IA = 0.6;
+const TIEMPO_MAXIMO_IA_MS = 40000;
 
 function formLinea(det, linea, alGuardar) {
   const r = det.rendicion;
@@ -553,13 +554,22 @@ function formLinea(det, linea, alGuardar) {
     return form.querySelector('[name=tipo]:checked')?.value || '';
   }
 
-  /** Vuelca al formulario lo leído del timbre o por la IA, sin pisar lo que la persona escribió. */
-  function aplicarLectura(d, fuente) {
-    // Los datos de una lectura anterior dejan de contar como leídos
+  /** Los datos de una lectura anterior (otra foto) dejan de contar como leídos. */
+  function olvidarLecturas() {
     Object.keys(origen).forEach((k) => { if (origen[k] !== 'manual') origen[k] = 'manual'; });
+    extra = {};
+    pintarOrigenes();
+  }
+
+  /**
+   * Vuelca al formulario lo leído del timbre o por la IA, sin pisar lo que la persona escribió.
+   * El timbre manda: la IA solo completa los campos que el timbre no trae (llegue antes o después).
+   */
+  function aplicarLectura(d, fuente) {
     let n = 0;
     const poner = (campo, valor, fn) => {
       if (valor === null || valor === undefined || valor === '' || tocados.has(campo)) return;
+      if (fuente === 'ia' && origen[campo] === 'timbre') return;
       if (fn(valor) === false) return;
       origen[campo] = fuente;
       n++;
@@ -584,14 +594,23 @@ function formLinea(det, linea, alGuardar) {
     poner('descripcion', d.descripcion, (v) => { form.descripcion.value = String(v).toUpperCase().slice(0, 200); });
     poner('n_operacion', d.n_operacion, (v) => { form.n_operacion.value = String(v).slice(0, 30); });
 
-    extra = {
-      tipo_dte: d.tipo_dte || '',
-      rut_receptor: d.rut_receptor || '',
-      razon_receptor: d.razon_receptor || '',
-      confianza_ia: fuente === 'ia' ? d.confianza ?? null : null
-    };
-    if (extra.tipo_dte) origen.tipo_dte = fuente;
-    if (extra.rut_receptor) origen.rut_receptor = fuente;
+    if (fuente === 'timbre') {
+      extra = {
+        ...extra,
+        tipo_dte: d.tipo_dte || '',
+        rut_receptor: d.rut_receptor || '',
+        razon_receptor: d.razon_receptor || ''
+      };
+      if (extra.tipo_dte) origen.tipo_dte = 'timbre';
+      if (extra.rut_receptor) origen.rut_receptor = 'timbre';
+    } else {
+      extra.confianza_ia = d.confianza ?? null;
+      if (d.rut_receptor && origen.rut_receptor !== 'timbre') {
+        extra.rut_receptor = d.rut_receptor;
+        extra.razon_receptor = '';
+        origen.rut_receptor = 'ia';
+      }
+    }
     pintarOrigenes();
     revisarReceptor();
     return n;
@@ -611,66 +630,131 @@ function formLinea(det, linea, alGuardar) {
 
   /* ---------- Respaldo: sacar foto o subir archivo ---------- */
 
+  /**
+   * Foto nueva. Tres trabajos en paralelo para no hacer esperar:
+   *  - el celular busca el timbre (PDF417);
+   *  - la foto se sube a Drive (foto.subir) y, apenas termina, se puede guardar el documento;
+   *  - si el timbre aún no apareció, el servidor la lee con IA (foto.leer).
+   * Lo que llega se vuelca al formulario; el timbre manda sobre la IA.
+   */
   async function procesar(archivo) {
     const miTurno = ++turno;
     const vigente = () => miTurno === turno && !cerrado;
-    ocupado(true);
-    limpiarAvisos();
-    mostrarProceso('Preparando la imagen…');
-    let timbreAplicado = false;
-    try {
-      const p = await prepararArchivo(archivo);
+    // Estado de cada trabajo: 'pendiente' | 'ok' | 'no' | 'error'
+    const est = { subida: 'pendiente', timbre: 'no', ia: 'no', iaN: 0 };
+    let ted = null;
+
+    const pintarEstado = () => {
       if (!vigente()) return;
-      pintarMiniatura(p.vista);
-
-      let ted = null;
-      if (p.lienzoTimbre) {
-        mostrarProceso('Buscando el timbre electrónico…');
-        ted = interpretarTed(await leerTimbre(p.lienzoTimbre));
-        p.lienzoTimbre.width = 0;            // libera memoria en celulares
-        if (!vigente()) return;
-      }
-      if (ted && ted.tipo) {
-        aplicarLectura(ted, 'timbre');
-        timbreAplicado = true;
-      } else if (ted) {
-        aviso('alerta', `El timbre corresponde a ${ted.nombre_dte}. Aquí se rinden boletas, facturas, peajes y vouchers: revisa si corresponde.`, 'dte');
-      }
-
-      const leerIa = !ted;
-      mostrarProceso(timbreAplicado ? 'Timbre leído. Guardando el respaldo…' : leerIa ? 'Leyendo el documento con IA…' : 'Guardando el respaldo…');
-      const resp = await api('foto.subir', { rendicion_id: r.id, archivo: p.dataUrl, leer_ia: leerIa });
-      if (!vigente()) return;
-      foto = { id: resp.foto_id, esPdf: p.esPdf, vista: p.vista, datos: p.esPdf ? dataUrlAPartes(p.dataUrl) : null };
-
-      let texto;
-      if (timbreAplicado) {
+      const timbreOk = !!ted?.tipo;
+      let texto = '';
+      if (timbreOk) {
         texto = `<strong>Timbre leído:</strong> ${esc(ted.nombre_dte)}${ted.folio ? ' N° ' + esc(ted.folio) : ''}. Revisa los datos y guarda.`;
-      } else if (resp.ia) {
-        const n = aplicarLectura(resp.ia, 'ia');
-        if (n) {
-          texto = '<strong>Datos leídos con IA.</strong> Revísalos con el documento a la vista.';
-          if (Number(resp.ia.confianza) < CONFIANZA_MINIMA_IA) {
-            aviso('alerta', 'La IA no está segura de algunos datos. Compáralos con cuidado con el documento.', 'confianza');
-          }
-        } else {
-          texto = 'Respaldo listo. No pudimos leer los datos: complétalos a mano.';
+      } else if (est.ia === 'ok') {
+        texto = est.iaN ? '<strong>Datos leídos con IA.</strong> Revísalos con el documento a la vista.' : 'No pudimos leer los datos: complétalos a mano.';
+      } else if (est.ia === 'error') {
+        texto = 'Completa los datos a mano.';
+      }
+      let espera = '';
+      if (est.subida === 'pendiente') espera = timbreOk ? 'Guardando el respaldo…' : 'Subiendo y leyendo el documento…';
+      else if (!timbreOk && est.ia === 'pendiente') espera = 'Leyendo el documento con IA… (puedes ir completando)';
+      else if (!timbreOk && est.timbre === 'pendiente' && est.ia !== 'ok') espera = 'Buscando el timbre electrónico…';
+
+      if (est.subida === 'error') return;   // pintado en el catch de la subida
+      $('[data-r-vacio]').hidden = true;
+      $('[data-r-lleno]').hidden = false;
+      const listo = est.subida === 'ok' ? (texto ? '' : 'Respaldo listo. ') : '';
+      $('[data-r-estado]').innerHTML = (listo || texto ? `${listo}${texto}` : '')
+        + (espera ? `${listo || texto ? '<br>' : ''}<span class="spinner-chico" aria-hidden="true"></span>${esc(espera)}` : '')
+        || 'Respaldo listo. Se guardará con el documento.';
+    };
+
+    const aplicarIa = (resp) => {
+      if (!vigente() || est.ia === 'ok') return;
+      if (resp?.ia) {
+        est.ia = 'ok';
+        est.iaN = aplicarLectura(resp.ia, 'ia');
+        if (est.iaN && !ted?.tipo && Number(resp.ia.confianza) < CONFIANZA_MINIMA_IA) {
+          aviso('alerta', 'La IA no está segura de algunos datos. Compáralos con cuidado con el documento.', 'confianza');
         }
       } else {
-        texto = 'Respaldo listo. Completa los datos a mano.';
-        if (resp.ia_error) aviso('info', resp.ia_error, 'ia');
-        else if (!leerIa && !ted?.tipo) texto = 'Respaldo listo.';
+        est.ia = 'error';
+        if (!ted?.tipo && resp?.ia_error) aviso('info', resp.ia_error, 'ia');
       }
-      pintarRespaldo(texto);
+      pintarEstado();
       guardarBorradorActual();
+    };
+
+    ocupado(true);
+    limpiarAvisos();
+    olvidarLecturas();
+    mostrarProceso('Preparando la imagen…');
+    let p;
+    try {
+      p = await prepararArchivo(archivo);
     } catch (err) {
       if (!vigente()) return;
+      ocupado(false);
       pintarRespaldo();
-      aviso('alerta', timbreAplicado
+      aviso('alerta', err.message, 'foto');
+      return;
+    }
+    if (!vigente()) return;
+    pintarMiniatura(p.vista);
+
+    // 1) Subida (empieza ya; el navegador la envía mientras se busca el timbre)
+    const subida = api('foto.subir', { rendicion_id: r.id, archivo: p.dataUrl, leer_ia: false });
+
+    // 2) Timbre en el celular
+    if (p.lienzoTimbre) {
+      est.timbre = 'pendiente';
+      leerTimbre(p.lienzoTimbre).then((texto) => {
+        p.lienzoTimbre.width = 0;            // libera memoria en celulares
+        if (!vigente()) return;
+        ted = interpretarTed(texto);
+        est.timbre = ted ? 'ok' : 'no';
+        if (ted?.tipo) {
+          aplicarLectura(ted, 'timbre');
+          quitarAviso('ia');
+          quitarAviso('confianza');
+        } else if (ted) {
+          aviso('alerta', `El timbre corresponde a ${ted.nombre_dte}. Aquí se rinden boletas, facturas, peajes y vouchers: revisa si corresponde.`, 'dte');
+        }
+        pintarEstado();
+        guardarBorradorActual();
+      });
+    }
+    pintarEstado();
+
+    // 3) Al terminar la subida ya se puede guardar; si no hay timbre todavía, se lee con IA
+    let resp;
+    try {
+      resp = await subida;
+    } catch (err) {
+      if (!vigente()) return;
+      est.subida = 'error';
+      ocupado(false);
+      pintarRespaldo();
+      aviso('alerta', ted?.tipo
         ? `Los datos del timbre quedaron cargados, pero no se pudo guardar la foto: ${err.message}`
         : err.message, 'foto');
-    } finally {
-      if (miTurno === turno) ocupado(false);
+      return;
+    }
+    if (!vigente()) return;
+    foto = { id: resp.foto_id, esPdf: p.esPdf, vista: p.vista, datos: p.esPdf ? dataUrlAPartes(p.dataUrl) : null };
+    est.subida = 'ok';
+    ocupado(false);
+    guardarBorradorActual();
+    if (ted) return pintarEstado();          // el timbre ya llegó: no hace falta la IA
+
+    est.ia = 'pendiente';
+    pintarEstado();
+    try {
+      aplicarIa(await api('foto.leer', { rendicion_id: r.id, foto_id: resp.foto_id }, { tiempoMaximo: TIEMPO_MAXIMO_IA_MS }));
+    } catch (err) {
+      aplicarIa({ ia: null, ia_error: err.codigo === 'TIEMPO_AGOTADO'
+        ? 'La lectura con IA está tardando demasiado. Completa los datos a mano.'
+        : err.message });
     }
   }
 
@@ -950,7 +1034,7 @@ function formAbono(det, abono, alGuardar) {
 function formEnviar(det, alGuardar) {
   const r = det.rendicion;
   const nSR = det.lineas.filter((l) => l.tipo === 'S/R').length;
-  const sinCuenta = !r.cuenta_bancaria && r.saldo > 0;
+  const sinCuenta = (r.tiene_cuenta === undefined ? !r.cuenta_bancaria : !r.tiene_cuenta) && r.saldo > 0;
   const m = abrirModal({
     titulo: `Enviar rendición N° ${r.n_rendicion}`,
     cuerpo: `

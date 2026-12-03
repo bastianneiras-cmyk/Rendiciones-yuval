@@ -17,13 +17,13 @@ export class ErrorApi extends Error {
 
 let simulador = null;
 
-async function enviar(cuerpo) {
+async function enviar(cuerpo, tiempoMaximo) {
   if (window.CONFIG.MODO_LOCAL) {
     if (!simulador) simulador = await import('../../dev/gas-local.js');
     return simulador.llamarLocal(cuerpo);
   }
   const ctrl = new AbortController();
-  const temporizador = setTimeout(() => ctrl.abort(), TIEMPO_MAXIMO_MS);
+  const temporizador = setTimeout(() => ctrl.abort(), tiempoMaximo || TIEMPO_MAXIMO_MS);
   try {
     const r = await fetch(window.CONFIG.API_URL, {
       method: 'POST',
@@ -42,14 +42,20 @@ async function enviar(cuerpo) {
   }
 }
 
-/** Llama una acción del backend. Devuelve data o lanza ErrorApi con mensaje para el usuario. */
-export async function api(action, data = {}) {
+/**
+ * Llama una acción del backend. Devuelve data o lanza ErrorApi con mensaje para el usuario.
+ * opciones.tiempoMaximo (ms) acorta la espera; si se agota, el código es TIEMPO_AGOTADO.
+ */
+export async function api(action, data = {}, opciones = {}) {
   const cuerpo = JSON.stringify({ action, token: estado.sesion?.token || null, data });
   let resp;
   try {
-    resp = await enviar(cuerpo);
+    resp = await enviar(cuerpo, opciones.tiempoMaximo);
   } catch (e) {
     console.error('Error de comunicación', e);
+    if (e?.name === 'AbortError') {
+      throw new ErrorApi('TIEMPO_AGOTADO', 'El servidor tardó demasiado en responder. Intenta nuevamente.');
+    }
     throw new ErrorApi(
       'SIN_CONEXION',
       navigator.onLine

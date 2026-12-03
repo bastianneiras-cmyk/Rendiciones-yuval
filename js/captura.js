@@ -5,14 +5,15 @@
  * Lector de PDF417:
  *  1. BarcodeDetector nativo, si el navegador soporta pdf417 (Chrome en Android y macOS).
  *  2. Si no, zxing-wasm (port WebAssembly de ZXing-C++), cargado bajo demanda desde jsDelivr.
- * Si el timbre no se lee, el servidor intenta con Gemini.
+ * Mientras se busca el timbre, la foto ya se está subiendo y la IA (Gemini) la lee en el servidor;
+ * si el timbre aparece, sus datos mandan sobre los de la IA.
  */
 
 const LADO_MAX_ENVIO = 1600;     // px del lado mayor de la foto que se sube
 const CALIDAD_JPEG = 0.7;
 const LADO_MAX_TIMBRE = 4096;    // resolución completa de la cámara: las barras del PDF417 son finas
 const MAX_PDF_BYTES = 6 * 1024 * 1024;
-const TIEMPO_MAX_TIMBRE_MS = 15000;
+const TIEMPO_MAX_TIMBRE_MS = 12000;
 const URL_ZXING = 'https://cdn.jsdelivr.net/npm/zxing-wasm@2/dist/es/reader/index.js';
 
 /* ============================================================
@@ -151,17 +152,20 @@ async function leerTimbreInterno(lienzo) {
   const zxing = await import(/* @vite-ignore */ URL_ZXING);
   const leer = zxing.readBarcodes || zxing.readBarcodesFromImageData;
   const ctx = lienzo.getContext('2d', { willReadFrequently: true });
-  const opciones = { formats: ['PDF417'], tryHarder: true, tryRotate: true, maxNumberOfSymbols: 2 };
-  const buscar = async (x, y, ancho, alto) => {
+  const buscar = async (x, y, ancho, alto, aFondo) => {
+    const opciones = { formats: ['PDF417'], tryHarder: aFondo, tryRotate: aFondo, maxNumberOfSymbols: 1 };
     const res = await leer(ctx.getImageData(x, y, ancho, alto), opciones);
     const conTed = (res || []).find((r) => /<TED/i.test(r.text || ''));
     return conTed ? conTed.text : null;
   };
-  // 1) Imagen completa. 2) Mitad inferior (en boletas y facturas el timbre va abajo): el lector la analiza más fino.
-  return (await buscar(0, 0, lienzo.width, lienzo.height))
-    || (lienzo.height > lienzo.width
-      ? await buscar(0, Math.round(lienzo.height * 0.45), lienzo.width, Math.round(lienzo.height * 0.55))
-      : null);
+  const W = lienzo.width;
+  const H = lienzo.height;
+  // 1) Pasada rápida sobre la imagen completa (basta cuando la foto es nítida).
+  // 2) Pasada a fondo solo sobre la parte de abajo (en boletas y facturas el timbre va abajo).
+  // 3) Si la foto es apaisada o el timbre no estaba abajo, pasada a fondo sobre toda la imagen.
+  return (await buscar(0, 0, W, H, false))
+    || (H > W ? await buscar(0, Math.round(H * 0.45), W, H - Math.round(H * 0.45), true) : null)
+    || (H > W ? null : await buscar(0, 0, W, H, true));
 }
 
 function conTiempoMaximo(promesa, ms) {
