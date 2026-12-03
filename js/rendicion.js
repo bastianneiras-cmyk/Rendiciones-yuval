@@ -42,16 +42,67 @@ function contarPorEstado(lista) {
   return cuenta;
 }
 
-/** Mis rendiciones. estadoRuta: '' (todas) o uno de ESTADOS_REND. */
+/** Nombre en plural de cada estado, para menús y títulos. */
+const PLURAL_ESTADO = { Borrador: 'Borradores', Enviada: 'Enviadas', Aprobada: 'Aprobadas', Pagada: 'Pagadas', Rechazada: 'Rechazadas' };
+/** Estados que muestra el panel "Mis rendiciones" (los borradores quedan en "Todas"). */
+const ESTADOS_PANEL = ['Enviada', 'Aprobada', 'Pagada', 'Rechazada'];
+
+/**
+ * Mis rendiciones. Sin estado en la ruta muestra el panel con los estados;
+ * con estado ('Enviada', …, o 'Todas') muestra la lista filtrada.
+ */
 export function vistaListaRendiciones(raiz, ctx, estadoRuta = '') {
+  const filtro = decodeURIComponent(estadoRuta || '');
+  if (!filtro) return vistaPanelMias(raiz, ctx);
   return vistaListado(raiz, ctx, {
     clave: 'mias',
-    titulo: 'Mis rendiciones',
+    titulo: filtro === 'Todas' ? 'Todas mis rendiciones' : PLURAL_ESTADO[filtro] || 'Mis rendiciones',
     accion: 'rend.listarMias',
     base: '#/rendiciones',
-    filtro: decodeURIComponent(estadoRuta || ''),
-    conTrabajador: false
+    filtro: filtro === 'Todas' ? '' : filtro,
+    conTrabajador: false,
+    sinFiltros: true,
+    volver: { href: '#/rendiciones', texto: 'Mis rendiciones' }
   });
+}
+
+/** Panel central: "Mis rendiciones" y, debajo, sus estados con la cantidad de cada uno. */
+async function vistaPanelMias(raiz, ctx) {
+  const pintar = (cuenta) => {
+    const fila = (href, texto, n, clase) => `
+      <li>
+        <a class="panel-estado" href="${href}">
+          <span class="punto-estado ${clase}" aria-hidden="true"></span>
+          <span class="panel-estado-texto">${texto}</span>
+          ${cuenta ? `<span class="panel-n">${n || 0}</span>` : '<span class="panel-n panel-n-cargando" aria-hidden="true"></span>'}
+          ${icono('derecha', 'panel-flecha')}
+        </a>
+      </li>`;
+    return `
+      <section class="panel-mias tarjeta" aria-labelledby="titulo-mias">
+        <div class="panel-cab">
+          <span class="panel-cab-icono">${icono('documento')}</span>
+          <h1 id="titulo-mias">Mis rendiciones</h1>
+        </div>
+        <ul class="panel-estados">
+          ${ESTADOS_PANEL.map((e) => fila(`#/rendiciones/${e}`, PLURAL_ESTADO[e], cuenta && cuenta[e], 'punto-' + e.toLowerCase())).join('')}
+          ${fila('#/rendiciones/Todas', 'Todas', cuenta && cuenta.Todas, 'punto-todas')}
+        </ul>
+      </section>
+      ${cuenta && !cuenta.Todas ? `
+        <div class="vacio vacio-chico">
+          <p><strong>Aún no tienes rendiciones.</strong><br>Toca el botón <strong>+</strong> para crear una y agregar tus boletas, facturas, peajes y vouchers.</p>
+          <button type="button" class="btn btn-primario" data-nueva>${icono('mas')} Crear mi primera rendición</button>
+        </div>` : ''}`;
+  };
+  raiz.innerHTML = pintar(conteos.mias);
+  raiz.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-nueva]');
+    if (btn) nuevaRendicion(btn);
+  });
+  const cuenta = await cargarConteos('mias');
+  if (!ctx.esVigente()) return;
+  raiz.innerHTML = pintar(cuenta);
 }
 
 /** Revisar (admin): rendiciones de todos. Sin estado en la ruta muestra las Enviadas (por revisar). */
@@ -79,8 +130,9 @@ async function vistaListado(raiz, ctx, op) {
       </a>`).join('');
 
   raiz.innerHTML = `
+    ${op.volver ? `<a class="volver" href="${op.volver.href}">${icono('atras')} ${esc(op.volver.texto)}</a>` : ''}
     <div class="encabezado-vista"><h1>${esc(op.titulo)}</h1></div>
-    <nav class="filtros" aria-label="Filtrar por estado">${chips(conteos[op.clave])}</nav>
+    ${op.sinFiltros ? '' : `<nav class="filtros" aria-label="Filtrar por estado">${chips(conteos[op.clave])}</nav>`}
     <div id="lista">${esqueleto(3)}</div>`;
   raiz.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-nueva]');
@@ -91,8 +143,11 @@ async function vistaListado(raiz, ctx, op) {
   if (!ctx.esVigente()) return;
   const cuenta = contarPorEstado(lista);
   conteos[op.clave] = cuenta;
-  raiz.querySelector('.filtros').innerHTML = chips(cuenta);
-  raiz.querySelector('.filtro.activo')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  const filtros = raiz.querySelector('.filtros');
+  if (filtros) {
+    filtros.innerHTML = chips(cuenta);
+    raiz.querySelector('.filtro.activo')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+  }
 
   const cont = raiz.querySelector('#lista');
   const visibles = filtro ? lista.filter((r) => r.estado === filtro) : lista;

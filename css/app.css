@@ -558,10 +558,11 @@ body.con-nav .toasts { bottom: calc(84px + var(--seguro-abajo)); }
 
 .nav-interior {
   max-width: 680px; margin: 0 auto; height: 62px;
-  display: grid; align-items: stretch;
+  display: grid; grid-template-columns: 1fr 88px 1fr; align-items: stretch;
 }
-.nav-3 { grid-template-columns: 1fr 88px 1fr; }
-.nav-5 { grid-template-columns: 1fr 1fr 80px 1fr 1fr; }
+/* Cada lado reparte sus botones; el "+" queda siempre al centro */
+.nav-lado { display: flex; align-items: stretch; justify-content: space-evenly; min-width: 0; }
+.nav-lado .nav-item { flex: 0 1 96px; min-width: 0; }
 
 .nav-item {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
@@ -662,3 +663,55 @@ body.con-nav .toasts { bottom: calc(84px + var(--seguro-abajo)); }
 
 .barra-revision { border-top: 1px dashed var(--borde-fuerte); padding-top: 14px; }
 .botones-revision { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+/* ---------- Inicio: panel "Mis rendiciones" con sus estados ---------- */
+
+.panel-mias { padding: 0; overflow: hidden; }
+.panel-cab {
+  display: flex; align-items: center; gap: 12px;
+  padding: 18px 18px 14px; border-bottom: 1px solid var(--borde);
+}
+.panel-cab h1 { margin: 0; font-size: 1.35rem; }
+.panel-cab-icono {
+  width: 40px; height: 40px; border-radius: 10px; flex: none;
+  display: grid; place-items: center; background: var(--rojo-suave); color: var(--rojo);
+}
+.panel-cab-icono .icono { width: 22px; height: 22px; }
+
+/* Los estados cuelgan del título, con una guía a la izquierda */
+.panel-estados {
+  list-style: none; margin: 0; padding: 8px 10px 10px 30px; position: relative;
+}
+.panel-estados::before {
+  content: ""; position: absolute; left: 37px; top: 0; bottom: 30px;
+  border-left: 2px solid var(--borde);
+}
+.panel-estado {
+  position: relative; display: flex; align-items: center; gap: 12px;
+  min-height: 52px; padding: 10px 10px 10px 22px; border-radius: var(--radio-chico);
+  color: var(--texto); text-decoration: none; font-weight: 650; font-size: 1rem;
+  -webkit-tap-highlight-color: transparent; touch-action: manipulation;
+  transition: background-color .15s;
+}
+.panel-estado::before {
+  content: ""; position: absolute; left: 7px; top: 50%; width: 12px;
+  border-top: 2px solid var(--borde);
+}
+.panel-estado:hover { background: var(--fondo); }
+.panel-estado:active { background: #EEEEEA; }
+.panel-estado:focus-visible { outline: 3px solid rgba(229, 37, 33, .35); outline-offset: -3px; }
+.panel-estado-texto { flex: 1; min-width: 0; }
+.punto-estado { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+.punto-enviada { background: var(--info); }
+.punto-aprobada { background: var(--ok); }
+.punto-pagada { background: #145A33; }
+.punto-rechazada { background: var(--error); }
+.punto-todas { background: var(--gris-marca); }
+.panel-n {
+  min-width: 28px; padding: 2px 8px; border-radius: 999px; background: #EEEEEA;
+  font-size: .85rem; font-weight: 700; color: var(--texto-sec); text-align: center; font-variant-numeric: tabular-nums;
+}
+.panel-n-cargando { height: 22px; animation: latir 1.2s ease-in-out infinite; }
+@keyframes latir { 50% { opacity: .45; } }
+.panel-flecha { width: 18px; height: 18px; color: var(--texto-ter); flex: none; }
+.panel-mias + .vacio { margin-top: 8px; }

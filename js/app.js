@@ -1,8 +1,9 @@
 /**
  * app.js — Arranque, enrutador por hash, barra superior y barra de navegación inferior.
  *
- * Barra inferior: "Mis rendiciones" (submenú por estado) · [admin: "Revisar" (submenú por estado)] ·
- * botón circular "+" (nueva rendición) · [admin: "Usuarios"] · "Cuenta" (cambiar PIN, cerrar sesión).
+ * Inicio (#/rendiciones): panel central "Mis rendiciones" con sus estados.
+ * Barra inferior: [admin: "Revisar" (submenú por estado)] · botón circular "+" (nueva rendición) ·
+ * [admin: "Usuarios"] · "Cuenta" (cambiar PIN, cerrar sesión).
  */
 import { estado, tieneRol, actualizarUsuario } from './estado.js';
 import { api } from './api.js';
@@ -14,7 +15,7 @@ import { esc, iniciales, icono, toast } from './utils.js';
 const RUTAS = [
   { patron: /^#\/login$/, vista: vistaLogin, publica: true },
   { patron: /^#\/cambiar-pin$/, vista: vistaCambiarPin },
-  { patron: /^#\/rendiciones(?:\/(\w+))?$/, vista: vistaListaRendiciones, seccion: 'mias' },
+  { patron: /^#\/rendiciones(?:\/(\w+))?$/, vista: vistaListaRendiciones },
   { patron: /^#\/revisar(?:\/(\w+))?$/, vista: vistaRevisar, rol: 'admin', seccion: 'revisar' },
   { patron: /^#\/rendicion\/([\w-]+)$/, vista: vistaRendicion },
   { patron: /^#\/admin\/usuarios$/, vista: vistaUsuarios, rol: 'admin', seccion: 'usuarios' }
@@ -102,15 +103,19 @@ function pintarNav(oculta, seccion) {
     <button type="button" class="nav-item ${seccionActual === id ? 'activo' : ''}" data-nav="${id}" ${extra}>
       ${icono(ico)}<span>${texto}</span>
     </button>`;
+  // "Mis rendiciones" vive en el panel central (inicio); la barra deja el "+" siempre al centro.
   nav.innerHTML = `
-    <div class="nav-interior ${admin ? 'nav-5' : 'nav-3'}">
-      ${item('mias', 'documento', 'Mis rendiciones', 'aria-haspopup="menu" aria-expanded="false"')}
-      ${admin ? item('revisar', 'check', 'Revisar', 'aria-haspopup="menu" aria-expanded="false"') : ''}
+    <div class="nav-interior">
+      <div class="nav-lado">
+        ${admin ? item('revisar', 'check', 'Revisar', 'aria-haspopup="menu" aria-expanded="false"') : ''}
+      </div>
       <div class="nav-centro">
         <button type="button" class="nav-mas" data-nav="nueva" aria-label="Nueva rendición">${icono('mas')}</button>
       </div>
-      ${admin ? item('usuarios', 'usuarios', 'Usuarios') : ''}
-      ${item('cuenta', 'usuario', 'Cuenta', 'aria-haspopup="menu" aria-expanded="false"')}
+      <div class="nav-lado">
+        ${admin ? item('usuarios', 'usuarios', 'Usuarios') : ''}
+        ${item('cuenta', 'usuario', 'Cuenta', 'aria-haspopup="menu" aria-expanded="false"')}
+      </div>
     </div>
     <div class="submenu" id="submenu" role="menu" hidden></div>`;
 }
@@ -126,9 +131,9 @@ function abrirSubmenu(id, boton) {
       <span>${texto}</span>${n !== undefined && n !== null ? `<span class="submenu-n">${n}</span>` : ''}
     </a>`;
   const actual = location.hash;
-  if (id === 'mias' || id === 'revisar') {
-    const base = id === 'mias' ? '#/rendiciones' : '#/revisar';
-    const clave = id === 'mias' ? 'mias' : 'todas';
+  if (id === 'revisar') {
+    const base = '#/revisar';
+    const clave = 'todas';
     const cuenta = conteosPorEstado(clave);
     // Sin conteo aún: se pide y, si el submenú sigue abierto, se vuelve a pintar con los números
     if (!cuenta) {
@@ -142,14 +147,14 @@ function abrirSubmenu(id, boton) {
         })
         .catch(() => { /* sin números: el submenú igual funciona */ });
     }
-    const estados = id === 'mias' ? ESTADOS_REND : ESTADOS_REND.filter((e) => e !== 'Borrador');
-    const todas = id === 'mias' ? base : `${base}/Todas`;
+    const estados = ESTADOS_REND.filter((e) => e !== 'Borrador');
+    const todas = `${base}/Todas`;
     sub.innerHTML = `
-      <div class="submenu-cab">${id === 'mias' ? 'Mis rendiciones' : 'Revisar rendiciones'}</div>
+      <div class="submenu-cab">Revisar rendiciones</div>
       ${estados.map((e) => {
         const href = `${base}/${e}`;
-        const texto = id === 'revisar' && e === 'Enviada' ? 'Por revisar (Enviadas)' : e === 'Borrador' ? 'Borradores' : e + 's';
-        return enlace(href, texto, cuenta ? cuenta[e] || 0 : null, actual === href || (id === 'revisar' && e === 'Enviada' && actual === base));
+        const texto = e === 'Enviada' ? 'Por revisar (Enviadas)' : e + 's';
+        return enlace(href, texto, cuenta ? cuenta[e] || 0 : null, actual === href || (e === 'Enviada' && actual === base));
       }).join('')}
       ${enlace(todas, 'Todas', cuenta ? cuenta.Todas : null, actual === todas)}`;
   } else if (id === 'cuenta') {
