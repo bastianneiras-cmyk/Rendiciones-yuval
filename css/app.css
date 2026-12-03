@@ -747,3 +747,24 @@ body.con-nav .toasts { bottom: calc(84px + var(--seguro-abajo)); }
 @keyframes latir { 50% { opacity: .45; } }
 .panel-flecha { width: 18px; height: 18px; color: var(--texto-ter); flex: none; }
 #vacio-mias:empty { display: none; }
+/* ---------- Fase 3: alertas de posible duplicado ---------- */
+
+.item-con-alerta { background: #FFF7F6; box-shadow: inset 3px 0 0 var(--error); }
+.item-alertado { flex-wrap: wrap; }
+.item-alertas { flex-basis: 100%; display: flex; flex-direction: column; gap: 6px; }
+.item-alerta {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  margin-top: 0; padding: 8px 10px; border-radius: var(--radio-chico);
+  background: var(--error-suave); color: var(--error); font-size: .8rem; line-height: 1.35;
+}
+.item-alerta-titulo { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; }
+.item-alerta-titulo .icono { width: 15px; height: 15px; flex: none; }
+.item-alerta-detalle { color: #7A2018; overflow-wrap: anywhere; }
+.item-alerta .btn-chico { margin-top: 2px; }
+.item-alerta .btn-enlace { padding: 0; font-size: .8rem; }
+.item-alerta-revisada { background: #F1F1EE; color: var(--texto-sec); }
+.item-alerta-revisada .item-alerta-detalle { color: var(--texto-ter); }
+.aviso-alertas strong { display: inline; }
+.tr-chips { display: inline-flex; align-items: center; gap: 6px; }
+.chip-alertas { gap: 4px; background: var(--error-suave); color: var(--error); }
+.chip-alertas .icono { width: 13px; height: 13px; }

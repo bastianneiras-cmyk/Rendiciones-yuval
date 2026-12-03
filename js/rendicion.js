@@ -17,6 +17,14 @@ export const ESTADOS_REND = ['Borrador', 'Enviada', 'Aprobada', 'Pagada', 'Recha
 const EDITABLES = ['Borrador', 'Rechazada'];
 const MONTO_MAXIMO = 5000000; // referencial; el servidor aplica el valor de CONFIG
 const RUT_EMPRESA = '77282915-9';
+/** Alertas de posible duplicado (Fase 3), según su tipo. */
+const TITULO_ALERTA = {
+  n_operacion: 'mismo N° de operación que otro voucher',
+  mismo_gasto: 'posible gasto ya rendido',
+  foto_repetida: 'la misma foto ya respalda otro documento',
+  foto_parecida: 'foto muy parecida a la de otro documento',
+  receptor: 'factura a nombre de otro RUT'
+};
 /** Campos del formulario que pueden venir del timbre o de la IA. */
 const CAMPOS_LECTURA = ['tipo', 'fecha_doc', 'monto', 'folio', 'rut_emisor', 'proveedor', 'descripcion', 'n_operacion'];
 
@@ -223,7 +231,10 @@ function tarjetaRendicion(r, conTrabajador) {
       <a class="tarjeta tarjeta-rend" href="#/rendicion/${esc(r.id)}">
         <div class="tr-fila">
           <span class="tr-numero">N° ${esc(r.n_rendicion)}</span>
-          ${chipEstado(r.estado)}
+          <span class="tr-chips">
+            ${r.n_alertas ? `<span class="chip chip-alertas" title="Alertas de posible duplicado">${icono('alerta')}${esc(r.n_alertas)}</span>` : ''}
+            ${chipEstado(r.estado)}
+          </span>
         </div>
         ${conTrabajador ? `<div class="tr-fila"><span class="tr-trabajador">${esc(r.nombre_trabajador)}</span></div>` : ''}
         <div class="tr-fila">
@@ -273,6 +284,7 @@ export async function vistaRendicion(raiz, ctx, id) {
     if (accion === 'rechazar') formRechazar(det, actualizar);
     if (accion === 'pagar') formPagar(det, actualizar);
     if (accion === 'relacion') relacionar(det, el, actualizar);
+    if (accion === 'alerta') resolverAlerta(el, actualizar);
     if (accion === 'ver-respaldo') {
       const l = det.lineas.find((x) => x.id === idItem);
       verRespaldo({ linea_id: idItem }, l ? `Respaldo ${l.tipo}${l.folio ? ' N° ' + l.folio : ''}` : 'Respaldo');
@@ -319,9 +331,13 @@ function htmlObservacion(r) {
   return `<div class="aviso aviso-info">${icono('info')}<span><strong>Comentario de revisión:</strong> ${esc(r.comentario_revisor)}</span></div>`;
 }
 
-function htmlDetalle({ rendicion: r, lineas, abonos, sugerencias = [] }) {
+function htmlDetalle({ rendicion: r, lineas, abonos, sugerencias = [], alertas = [] }) {
   const editable = esEditable(r);
   const admin = tieneRol('admin');
+  const abiertas = alertas.filter((a) => a.estado === 'abierta');
+  const alertasPorLinea = {};
+  alertas.forEach((a) => { (alertasPorLinea[a.linea_id] ||= []).push(a); });
+  const puedeResolver = admin && r.estado === 'Enviada';
   const nSR = lineas.filter((l) => l.tipo === 'S/R').length;
   const max = r.max_documentos || 20;
   const lleno = lineas.length >= max;
@@ -359,6 +375,14 @@ function htmlDetalle({ rendicion: r, lineas, abonos, sugerencias = [] }) {
 
     ${htmlResumen(r)}
 
+    ${abiertas.length ? `
+      <p class="aviso aviso-error aviso-alertas">${icono('alerta')}<span><strong>${abiertas.length === 1 ? '1 alerta' : abiertas.length + ' alertas'} de posible duplicado.</strong>
+        ${puedeResolver
+          ? 'Revisa los documentos marcados: si no es duplicado, márcalo; si lo es, rechaza la rendición.'
+          : editable
+            ? 'Revisa los documentos marcados. Si te equivocaste, corrígelos o elimínalos; si no, Control de Gestión lo revisará.'
+            : 'Control de Gestión revisará los documentos marcados.'}</span></p>` : ''}
+
     ${admin && r.estado === 'Enviada' && sugerencias.length ? htmlSugerencias(sugerencias, porId) : ''}
 
     <section class="seccion">
@@ -368,7 +392,7 @@ function htmlDetalle({ rendicion: r, lineas, abonos, sugerencias = [] }) {
       </div>
       ${editable && lleno ? `<p class="aviso aviso-info">${icono('info')}<span>Llegaste al máximo de ${max} documentos. Envía esta rendición y crea una nueva para los demás gastos.</span></p>` : ''}
       ${lineas.length
-        ? `<ul class="items">${lineas.map((l) => itemLinea(l, editable, porId, admin && r.estado === 'Enviada')).join('')}</ul>`
+        ? `<ul class="items">${lineas.map((l) => itemLinea(l, editable, porId, admin && r.estado === 'Enviada', alertasPorLinea[l.id], puedeResolver)).join('')}</ul>`
         : `<div class="vacio vacio-chico">
              ${icono('documento', 'icono-grande')}
              <p>${editable ? 'Agrega las boletas, facturas, peajes y vouchers de esta rendición.' : 'Sin documentos.'}</p>
@@ -397,20 +421,23 @@ function htmlDetalle({ rendicion: r, lineas, abonos, sugerencias = [] }) {
            ${lineas.length ? '' : '<p class="ayuda centrado">Agrega al menos un documento para enviar.</p>'}
          </div>`
       : admin && !esPropia(r) ? '' : `<p class="aviso aviso-info">${esc(textoEstado(r))}</p>`}
-    ${admin ? htmlAccionesAdmin(r, sugerencias) : ''}`;
+    ${admin ? htmlAccionesAdmin(r, sugerencias, abiertas) : ''}`;
 }
 
 /** Botones de revisión para el admin, según el estado. */
-function htmlAccionesAdmin(r, sugerencias) {
+function htmlAccionesAdmin(r, sugerencias, alertasAbiertas = []) {
   if (r.estado === 'Enviada') {
+    const pendiente = sugerencias.length
+      ? 'Revisa primero los posibles gastos repetidos (arriba).'
+      : alertasAbiertas.length ? 'Revisa primero las alertas de posible duplicado en los documentos marcados.' : '';
     return `
       <div class="barra-accion barra-revision">
         <p class="sobretitulo">Revisión</p>
         <div class="botones-revision">
           <button type="button" class="btn btn-secundario texto-peligro btn-grande" data-accion="rechazar">${icono('cerrar')} Rechazar</button>
-          <button type="button" class="btn btn-primario btn-grande" data-accion="aprobar" ${sugerencias.length ? 'disabled' : ''}>${icono('check')} Aprobar</button>
+          <button type="button" class="btn btn-primario btn-grande" data-accion="aprobar" ${pendiente ? 'disabled' : ''}>${icono('check')} Aprobar</button>
         </div>
-        ${sugerencias.length ? '<p class="ayuda centrado">Revisa primero los posibles gastos repetidos (arriba).</p>' : ''}
+        ${pendiente ? `<p class="ayuda centrado">${pendiente}</p>` : ''}
       </div>`;
   }
   if (r.estado === 'Aprobada') {
@@ -493,15 +520,17 @@ function claseTipo(tipo) {
 /**
  * porId: líneas de la rendición por id (para mostrar la relación voucher ↔ factura).
  * puedeDeshacer: el admin puede deshacer una relación confirmada (rendición enviada).
+ * alertas: alertas de posible duplicado de la línea; puedeResolver: el admin las marca como revisadas.
  */
-function itemLinea(l, editable, porId = {}, puedeDeshacer = false) {
+function itemLinea(l, editable, porId = {}, puedeDeshacer = false, alertas = [], puedeResolver = false) {
   const etiqueta = editable ? 'button' : 'div';
+  const abierta = alertas.some((a) => a.estado === 'abierta');
   const meta = [fecha(l.fecha_doc), l.folio ? `N° ${l.folio}` : '', l.tipo === 'S/R' ? 'Sin respaldo SII' : '']
     .filter(Boolean).join(' · ');
   const rel = l.tipo === 'VOU' && l.relacion_estado === 'confirmada' ? porId[l.relacion_linea_id] : null;
   return `
     <li>
-      <${etiqueta} class="item ${rel ? 'item-relacionado' : ''}" ${editable ? `type="button" data-accion="editar-linea" data-id="${esc(l.id)}"` : ''}>
+      <${etiqueta} class="item ${rel ? 'item-relacionado' : ''} ${abierta ? 'item-con-alerta' : ''} ${alertas.length ? 'item-alertado' : ''}" ${editable ? `type="button" data-accion="editar-linea" data-id="${esc(l.id)}"` : ''}>
         <span class="badge badge-${claseTipo(l.tipo)}">${esc(l.tipo)}</span>
         <span class="item-cuerpo">
           <span class="item-titulo">${esc(l.proveedor)}</span>
@@ -515,8 +544,38 @@ function itemLinea(l, editable, porId = {}, puedeDeshacer = false) {
         ${!editable && l.foto_file_id
           ? `<button type="button" class="btn-icono item-ver" data-accion="ver-respaldo" data-id="${esc(l.id)}" aria-label="Ver respaldo">${icono('ojo')}</button>`
           : ''}
+        ${alertas.length ? `<span class="item-alertas">${alertas.map((a) => htmlAlerta(a, puedeResolver && !editable)).join('')}</span>` : ''}
       </${etiqueta}>
     </li>`;
+}
+
+/** Nota de una alerta bajo el documento. El admin la marca "No es duplicado" (o la reabre). */
+function htmlAlerta(a, puedeResolver) {
+  const abierta = a.estado === 'abierta';
+  const titulo = TITULO_ALERTA[a.tipo] || 'posible duplicado';
+  const boton = puedeResolver
+    ? (abierta
+      ? `<button type="button" class="btn btn-secundario btn-chico" data-accion="alerta" data-tipo="descartar" data-id="${esc(a.id)}">${icono('check')} No es duplicado</button>`
+      : `<button type="button" class="btn-enlace" data-accion="alerta" data-tipo="reabrir" data-id="${esc(a.id)}">Reabrir</button>`)
+    : '';
+  return `
+    <span class="item-alerta ${abierta ? '' : 'item-alerta-revisada'}">
+      <span class="item-alerta-titulo">${icono(abierta ? 'alerta' : 'check')}${abierta ? esc(titulo[0].toUpperCase() + titulo.slice(1)) : 'Revisada: no es duplicado'}</span>
+      <span class="item-alerta-detalle">${esc(a.detalle || '')}${!abierta && a.resuelto_por ? ` <em>(${esc(a.resuelto_por)})</em>` : ''}</span>
+      ${boton}
+    </span>`;
+}
+
+async function resolverAlerta(btn, actualizar) {
+  const { tipo, id } = btn.dataset;
+  cargando(btn, true);
+  try {
+    actualizar(await api('alerta.resolver', { id, accion: tipo }));
+    toast(tipo === 'descartar' ? 'Alerta revisada: no es duplicado.' : 'Alerta reabierta.');
+  } catch (err) {
+    cargando(btn, false);
+    toast(err.message, 'error');
+  }
 }
 
 function itemAbono(a, editable) {
@@ -966,7 +1025,7 @@ function formLinea(det, linea, alGuardar) {
     pintarMiniatura(p.vista);
 
     // 1) Subida (empieza ya; el navegador la envía mientras se busca el timbre)
-    const subida = api('foto.subir', { rendicion_id: r.id, archivo: p.dataUrl, leer_ia: false });
+    const subida = api('foto.subir', { rendicion_id: r.id, archivo: p.dataUrl, dhash: p.dhash || '', leer_ia: false });
 
     // 2) Timbre en el celular
     if (p.lienzoTimbre) {
@@ -1005,6 +1064,7 @@ function formLinea(det, linea, alGuardar) {
     }
     if (!vigente()) return;
     foto = { id: resp.foto_id, esPdf: p.esPdf, vista: p.vista, datos: p.esPdf ? dataUrlAPartes(p.dataUrl) : null };
+    if (resp.aviso_duplicado) aviso('alerta', resp.aviso_duplicado, 'duplicado');
     est.subida = 'ok';
     ocupado(false);
     guardarBorradorActual();
@@ -1136,7 +1196,14 @@ function formLinea(det, linea, alGuardar) {
       if (esNueva) borrarBorrador(claveBorrador);
       m.cerrar();
       alGuardar(nuevo);
-      toast(esNueva ? 'Documento agregado.' : 'Documento actualizado.');
+      // Alertas de posible duplicado que aparecieron con este documento
+      const antes = new Set((det.alertas || []).map((a) => a.id));
+      const nuevas = (nuevo.alertas || []).filter((a) => a.estado === 'abierta' && !antes.has(a.id));
+      if (nuevas.length) {
+        toast(`${esNueva ? 'Documento agregado' : 'Documento actualizado'}, pero quedó marcado para revisión: ${TITULO_ALERTA[nuevas[0].tipo] || 'posible duplicado'}.`, 'error', 6000);
+      } else {
+        toast(esNueva ? 'Documento agregado.' : 'Documento actualizado.');
+      }
     } catch (err) {
       cargando(btn, false);
       mostrarError(form, err.message, err.extra?.campo);

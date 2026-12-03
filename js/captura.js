@@ -67,14 +67,55 @@ export async function prepararArchivo(archivo) {
   const lienzoEnvio = dibujar(imagen, LADO_MAX_ENVIO);
   imagen.close?.();
   const dataUrl = lienzoEnvio.toDataURL('image/jpeg', CALIDAD_JPEG);
+  let dhash = '';
+  try { dhash = calcularDhash(lienzoEnvio); } catch { /* sin huella: el servidor igual compara el SHA-256 */ }
   return {
     esPdf: false,
     mime: 'image/jpeg',
     dataUrl,
     vista: dataUrl,
     lienzoTimbre,
+    dhash,
     bytes: Math.round((dataUrl.length - dataUrl.indexOf(',') - 1) * 0.75)
   };
+}
+
+/**
+ * Huella perceptual (dHash de 64 bits, 16 caracteres hex): la imagen se reduce a 9×8 en grises y cada bit
+ * dice si un píxel es más claro que su vecino de la derecha. La misma foto recomprimida, escalada o con
+ * otro brillo da casi la misma huella; el servidor compara la distancia (bits distintos) con otras fotos.
+ */
+export function calcularDhash(lienzo) {
+  // Primero a 144×128 con suavizado del navegador; luego promedio de bloques de 16×16 → 9×8
+  const c = document.createElement('canvas');
+  c.width = 144;
+  c.height = 128;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(lienzo, 0, 0, 144, 128);
+  const px = ctx.getImageData(0, 0, 144, 128).data;
+  const gris = [];
+  for (let by = 0; by < 8; by++) {
+    for (let bx = 0; bx < 9; bx++) {
+      let suma = 0;
+      for (let y = by * 16; y < by * 16 + 16; y++) {
+        for (let x = bx * 16; x < bx * 16 + 16; x++) {
+          const i = (y * 144 + x) * 4;
+          suma += px[i] * 0.299 + px[i + 1] * 0.587 + px[i + 2] * 0.114;
+        }
+      }
+      gris.push(suma / 256);
+    }
+  }
+  let hex = '';
+  for (let y = 0; y < 8; y++) {
+    let byte = 0;
+    for (let x = 0; x < 8; x++) {
+      byte = (byte << 1) | (gris[y * 9 + x] > gris[y * 9 + x + 1] ? 1 : 0);
+    }
+    hex += byte.toString(16).padStart(2, '0');
+  }
+  return hex;
 }
 
 function leerComoDataUrl(archivo) {
