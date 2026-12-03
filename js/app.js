@@ -1,19 +1,23 @@
 /**
- * app.js — Arranque, enrutador por hash y barra superior.
+ * app.js — Arranque, enrutador por hash, barra superior y barra de navegación inferior.
+ *
+ * Barra inferior: "Mis rendiciones" (submenú por estado) · [admin: "Revisar" (submenú por estado)] ·
+ * botón circular "+" (nueva rendición) · [admin: "Usuarios"] · "Cuenta" (cambiar PIN, cerrar sesión).
  */
 import { estado, tieneRol, actualizarUsuario } from './estado.js';
 import { api } from './api.js';
 import { vistaLogin, vistaCambiarPin, cerrarSesion } from './auth.js';
-import { vistaListaRendiciones, vistaRendicion } from './rendicion.js';
+import { vistaListaRendiciones, vistaRevisar, vistaRendicion, nuevaRendicion, conteosPorEstado, cargarConteos, ESTADOS_REND } from './rendicion.js';
 import { vistaUsuarios } from './admin.js';
 import { esc, iniciales, icono, toast } from './utils.js';
 
 const RUTAS = [
   { patron: /^#\/login$/, vista: vistaLogin, publica: true },
   { patron: /^#\/cambiar-pin$/, vista: vistaCambiarPin },
-  { patron: /^#\/rendiciones$/, vista: vistaListaRendiciones },
+  { patron: /^#\/rendiciones(?:\/(\w+))?$/, vista: vistaListaRendiciones, seccion: 'mias' },
+  { patron: /^#\/revisar(?:\/(\w+))?$/, vista: vistaRevisar, rol: 'admin', seccion: 'revisar' },
   { patron: /^#\/rendicion\/([\w-]+)$/, vista: vistaRendicion },
-  { patron: /^#\/admin\/usuarios$/, vista: vistaUsuarios, rol: 'admin' }
+  { patron: /^#\/admin\/usuarios$/, vista: vistaUsuarios, rol: 'admin', seccion: 'usuarios' }
 ];
 
 let navegacion = 0;
@@ -44,6 +48,7 @@ async function navegar() {
   if (!ruta || (ruta.rol && !tieneRol(ruta.rol))) return location.replace('#/rendiciones');
 
   pintarBarra(ruta.publica);
+  pintarNav(ruta.publica || hash === '#/cambiar-pin' && s?.usuario.debe_cambiar_pin, ruta.seccion);
   const app = document.getElementById('app');
   const raiz = document.createElement('div');
   raiz.className = 'vista';
@@ -75,38 +80,123 @@ function pintarBarra(oculta) {
         <img src="img/logo-yuval.png" alt="Yuval SpA" width="83" height="34">
         <span class="barra-titulo">Rendiciones</span>
       </a>
-      <div class="menu-usuario">
-        <button type="button" class="avatar" id="btn-menu" aria-haspopup="menu" aria-expanded="false" aria-label="Menú de ${esc(u.nombre)}">
-          ${esc(iniciales(u.nombre))}
-        </button>
-        <div class="menu" id="menu" role="menu" hidden>
-          <div class="menu-cab"><strong>${esc(u.nombre)}</strong><span>${esc(u.roles.join(' · '))}</span></div>
-          <a role="menuitem" href="#/rendiciones">Mis rendiciones</a>
-          ${tieneRol('admin') ? '<a role="menuitem" href="#/admin/usuarios">Usuarios</a>' : ''}
-          ${u.debe_cambiar_pin ? '' : '<a role="menuitem" href="#/cambiar-pin">Cambiar PIN</a>'}
-          <button type="button" role="menuitem" id="btn-salir">Cerrar sesión</button>
-        </div>
-      </div>
+      <span class="avatar avatar-chico" title="${esc(u.nombre)}" aria-hidden="true">${esc(iniciales(u.nombre))}</span>
     </div>`;
-  barra.querySelector('#btn-menu').addEventListener('click', () => alternarMenu());
-  barra.querySelector('#menu').addEventListener('click', () => alternarMenu(false));
-  barra.querySelector('#btn-salir').addEventListener('click', cerrarSesion);
 }
 
-function alternarMenu(abrir) {
-  const menu = document.getElementById('menu');
-  if (!menu) return;
-  const abierto = abrir ?? menu.hidden;
-  menu.hidden = !abierto;
-  document.getElementById('btn-menu')?.setAttribute('aria-expanded', String(abierto));
+/* ============================================================
+ * Barra de navegación inferior
+ * ============================================================ */
+
+let seccionActual = '';
+
+function pintarNav(oculta, seccion) {
+  const nav = document.getElementById('nav');
+  seccionActual = seccion || '';
+  const mostrar = !oculta && !!estado.sesion;
+  nav.hidden = !mostrar;
+  document.body.classList.toggle('con-nav', mostrar);
+  if (!mostrar) return;
+  const admin = tieneRol('admin');
+  const item = (id, ico, texto, extra = '') => `
+    <button type="button" class="nav-item ${seccionActual === id ? 'activo' : ''}" data-nav="${id}" ${extra}>
+      ${icono(ico)}<span>${texto}</span>
+    </button>`;
+  nav.innerHTML = `
+    <div class="nav-interior ${admin ? 'nav-5' : 'nav-3'}">
+      ${item('mias', 'documento', 'Mis rendiciones', 'aria-haspopup="menu" aria-expanded="false"')}
+      ${admin ? item('revisar', 'check', 'Revisar', 'aria-haspopup="menu" aria-expanded="false"') : ''}
+      <div class="nav-centro">
+        <button type="button" class="nav-mas" data-nav="nueva" aria-label="Nueva rendición">${icono('mas')}</button>
+      </div>
+      ${admin ? item('usuarios', 'usuarios', 'Usuarios') : ''}
+      ${item('cuenta', 'usuario', 'Cuenta', 'aria-haspopup="menu" aria-expanded="false"')}
+    </div>
+    <div class="submenu" id="submenu" role="menu" hidden></div>`;
 }
 
-// Cierra el menú de usuario al tocar fuera de él o con Escape.
+/** Abre el submenú de una sección de la barra inferior (estados o cuenta). */
+function abrirSubmenu(id, boton) {
+  const sub = document.getElementById('submenu');
+  if (!sub.hidden && sub.dataset.de === id) return cerrarSubmenu();
+  cerrarSubmenu();
+  const u = estado.sesion.usuario;
+  const enlace = (href, texto, n, activo) => `
+    <a role="menuitem" href="${href}" class="${activo ? 'activo' : ''}">
+      <span>${texto}</span>${n !== undefined && n !== null ? `<span class="submenu-n">${n}</span>` : ''}
+    </a>`;
+  const actual = location.hash;
+  if (id === 'mias' || id === 'revisar') {
+    const base = id === 'mias' ? '#/rendiciones' : '#/revisar';
+    const clave = id === 'mias' ? 'mias' : 'todas';
+    const cuenta = conteosPorEstado(clave);
+    // Sin conteo aún: se pide y, si el submenú sigue abierto, se vuelve a pintar con los números
+    if (!cuenta) {
+      cargarConteos(clave)
+        .then(() => {
+          const s = document.getElementById('submenu');
+          if (s && !s.hidden && s.dataset.de === id) {
+            s.hidden = true;
+            abrirSubmenu(id, boton);
+          }
+        })
+        .catch(() => { /* sin números: el submenú igual funciona */ });
+    }
+    const estados = id === 'mias' ? ESTADOS_REND : ESTADOS_REND.filter((e) => e !== 'Borrador');
+    const todas = id === 'mias' ? base : `${base}/Todas`;
+    sub.innerHTML = `
+      <div class="submenu-cab">${id === 'mias' ? 'Mis rendiciones' : 'Revisar rendiciones'}</div>
+      ${estados.map((e) => {
+        const href = `${base}/${e}`;
+        const texto = id === 'revisar' && e === 'Enviada' ? 'Por revisar (Enviadas)' : e === 'Borrador' ? 'Borradores' : e + 's';
+        return enlace(href, texto, cuenta ? cuenta[e] || 0 : null, actual === href || (id === 'revisar' && e === 'Enviada' && actual === base));
+      }).join('')}
+      ${enlace(todas, 'Todas', cuenta ? cuenta.Todas : null, actual === todas)}`;
+  } else if (id === 'cuenta') {
+    sub.innerHTML = `
+      <div class="submenu-cab"><strong>${esc(u.nombre)}</strong><span>${esc(u.roles.join(' · '))}</span></div>
+      ${u.debe_cambiar_pin ? '' : '<a role="menuitem" href="#/cambiar-pin"><span>Cambiar PIN</span></a>'}
+      <button type="button" role="menuitem" data-salir><span>Cerrar sesión</span></button>`;
+    sub.querySelector('[data-salir]').addEventListener('click', cerrarSesion);
+  }
+  sub.dataset.de = id;
+  sub.classList.toggle('submenu-derecha', id === 'cuenta');
+  // Se ubica sobre el botón que lo abrió
+  const r = boton.getBoundingClientRect();
+  const navR = document.getElementById('nav').getBoundingClientRect();
+  sub.style.setProperty('--x', `${Math.round(r.left + r.width / 2 - navR.left)}px`);
+  sub.hidden = false;
+  boton.setAttribute('aria-expanded', 'true');
+  sub.querySelector('a, button')?.focus({ preventScroll: true });
+}
+
+function cerrarSubmenu() {
+  const sub = document.getElementById('submenu');
+  if (!sub || sub.hidden) return;
+  sub.hidden = true;
+  document.querySelectorAll('.nav-item[aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
+}
+
 document.addEventListener('click', (e) => {
-  if (!e.target.closest('.menu-usuario')) alternarMenu(false);
+  const btn = e.target.closest('[data-nav]');
+  if (btn) {
+    const id = btn.dataset.nav;
+    if (id === 'nueva') {
+      cerrarSubmenu();
+      nuevaRendicion(btn);
+    } else if (id === 'usuarios') {
+      cerrarSubmenu();
+      location.hash = '#/admin/usuarios';
+    } else {
+      abrirSubmenu(id, btn);
+    }
+    return;
+  }
+  // Tocar una opción o fuera del submenú lo cierra
+  if (!e.target.closest('.submenu') || e.target.closest('a, button')) cerrarSubmenu();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') alternarMenu(false);
+  if (e.key === 'Escape') cerrarSubmenu();
 });
 
 window.addEventListener('hashchange', navegar);

@@ -11,9 +11,7 @@ import {
 
 const ROLES = [
   { codigo: 'trabajador', nombre: 'Trabajador', ayuda: 'Crea y envía sus rendiciones' },
-  { codigo: 'revisor', nombre: 'Revisor', ayuda: 'Revisa, aprueba u observa' },
-  { codigo: 'finanzas', nombre: 'Finanzas', ayuda: 'Marca rendiciones como pagadas' },
-  { codigo: 'admin', nombre: 'Administrador', ayuda: 'Todo, incluida la gestión de usuarios' }
+  { codigo: 'admin', nombre: 'Administrador', ayuda: 'Revisa, aprueba, rechaza, marca pagadas y gestiona usuarios' }
 ];
 const REGIONES = ["O'HIGGINS", 'MAULE', 'ÑUBLE', 'BIOBÍO'];
 

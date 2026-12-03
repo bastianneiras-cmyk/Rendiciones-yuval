@@ -3,7 +3,7 @@
  * documentos (líneas), abonos y envío con firma.
  */
 import { api } from './api.js';
-import { estado } from './estado.js';
+import { estado, tieneRol } from './estado.js';
 import {
   esc, clp, fecha, fechaHora, hoyIso, chipEstado, toast, abrirModal, confirmar, cargando,
   mostrarError, limpiarErrores, conectarMonto, conectarRut, validarRut, formatoRut, normalizarRut,
@@ -12,56 +12,125 @@ import {
 import { crearPadFirma } from './firma.js';
 import { elegirArchivo, prepararArchivo, leerTimbre, interpretarTed } from './captura.js';
 
-const EDITABLES = ['Borrador', 'Observada'];
+/** Estados de una rendición, en orden. Rechazada vuelve al trabajador para corregir y reenviar. */
+export const ESTADOS_REND = ['Borrador', 'Enviada', 'Aprobada', 'Pagada', 'Rechazada'];
+const EDITABLES = ['Borrador', 'Rechazada'];
 const MONTO_MAXIMO = 5000000; // referencial; el servidor aplica el valor de CONFIG
 const RUT_EMPRESA = '77282915-9';
 /** Campos del formulario que pueden venir del timbre o de la IA. */
 const CAMPOS_LECTURA = ['tipo', 'fecha_doc', 'monto', 'folio', 'rut_emisor', 'proveedor', 'descripcion', 'n_operacion'];
 
 /* ============================================================
- * Lista de rendiciones
+ * Listas de rendiciones (Mis rendiciones y Revisar)
  * ============================================================ */
 
-export async function vistaListaRendiciones(raiz, ctx) {
+/** Último conteo por estado de cada lista, para mostrar números en el submenú de la barra inferior. */
+const conteos = {};
+export function conteosPorEstado(clave) {
+  return conteos[clave] || null;
+}
+
+/** Pide la lista al servidor solo para contar por estado (submenú abierto antes de visitar la lista). */
+export async function cargarConteos(clave) {
+  const lista = await api(clave === 'todas' ? 'rend.listarTodas' : 'rend.listarMias');
+  return (conteos[clave] = contarPorEstado(lista));
+}
+
+function contarPorEstado(lista) {
+  const cuenta = { Todas: lista.length };
+  lista.forEach((r) => { cuenta[r.estado] = (cuenta[r.estado] || 0) + 1; });
+  return cuenta;
+}
+
+/** Mis rendiciones. estadoRuta: '' (todas) o uno de ESTADOS_REND. */
+export function vistaListaRendiciones(raiz, ctx, estadoRuta = '') {
+  return vistaListado(raiz, ctx, {
+    clave: 'mias',
+    titulo: 'Mis rendiciones',
+    accion: 'rend.listarMias',
+    base: '#/rendiciones',
+    filtro: decodeURIComponent(estadoRuta || ''),
+    conTrabajador: false
+  });
+}
+
+/** Revisar (admin): rendiciones de todos. Sin estado en la ruta muestra las Enviadas (por revisar). */
+export function vistaRevisar(raiz, ctx, estadoRuta = '') {
+  const filtro = decodeURIComponent(estadoRuta || 'Enviada');
+  return vistaListado(raiz, ctx, {
+    clave: 'todas',
+    titulo: 'Revisar rendiciones',
+    accion: 'rend.listarTodas',
+    base: '#/revisar',
+    filtro: filtro === 'Todas' ? '' : filtro,
+    conTrabajador: true,
+    rutaTodas: '#/revisar/Todas',
+    estados: ESTADOS_REND.filter((e) => e !== 'Borrador')   // los borradores son del trabajador
+  });
+}
+
+async function vistaListado(raiz, ctx, op) {
+  const estados = op.estados || ESTADOS_REND;
+  const filtro = estados.includes(op.filtro) ? op.filtro : '';
+  const enlace = (estado) => (estado ? `${op.base}/${encodeURIComponent(estado)}` : op.rutaTodas || op.base);
+  const chips = (cuenta) => [''].concat(estados).map((e) => `
+      <a class="filtro ${e === filtro ? 'activo' : ''}" href="${enlace(e)}" ${e === filtro ? 'aria-current="page"' : ''}>
+        ${e || 'Todas'}${cuenta ? ` <span class="filtro-n">${cuenta[e || 'Todas'] || 0}</span>` : ''}
+      </a>`).join('');
+
   raiz.innerHTML = `
-    <div class="encabezado-vista">
-      <h1>Mis rendiciones</h1>
-      <button type="button" class="btn btn-primario" data-nueva>${icono('mas')} Nueva</button>
-    </div>
+    <div class="encabezado-vista"><h1>${esc(op.titulo)}</h1></div>
+    <nav class="filtros" aria-label="Filtrar por estado">${chips(conteos[op.clave])}</nav>
     <div id="lista">${esqueleto(3)}</div>`;
   raiz.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-nueva]');
     if (btn) nuevaRendicion(btn);
   });
 
-  const lista = await api('rend.listarMias');
+  const lista = await api(op.accion);
   if (!ctx.esVigente()) return;
+  const cuenta = contarPorEstado(lista);
+  conteos[op.clave] = cuenta;
+  raiz.querySelector('.filtros').innerHTML = chips(cuenta);
+  raiz.querySelector('.filtro.activo')?.scrollIntoView({ block: 'nearest', inline: 'center' });
+
   const cont = raiz.querySelector('#lista');
-  if (!lista.length) {
+  const visibles = filtro ? lista.filter((r) => r.estado === filtro) : lista;
+  if (!lista.length && !op.conTrabajador) {
     cont.innerHTML = `
       <div class="vacio">
         ${icono('documento', 'icono-grande')}
-        <p><strong>Aún no tienes rendiciones.</strong><br>Crea una y agrega tus boletas, facturas, peajes y vouchers.</p>
+        <p><strong>Aún no tienes rendiciones.</strong><br>Toca el botón <strong>+</strong> para crear una y agregar tus boletas, facturas, peajes y vouchers.</p>
         <button type="button" class="btn btn-primario" data-nueva>${icono('mas')} Crear mi primera rendición</button>
       </div>`;
     return;
   }
-  cont.innerHTML = `<ul class="lista-rend">${lista.map(tarjetaRendicion).join('')}</ul>`;
+  if (!visibles.length) {
+    cont.innerHTML = `
+      <div class="vacio vacio-chico">
+        ${icono('documento', 'icono-grande')}
+        <p>${filtro ? `No hay rendiciones en estado <strong>${esc(filtro)}</strong>.` : 'No hay rendiciones.'}</p>
+      </div>`;
+    return;
+  }
+  cont.innerHTML = `<ul class="lista-rend">${visibles.map((r) => tarjetaRendicion(r, op.conTrabajador)).join('')}</ul>`;
 }
 
-async function nuevaRendicion(btn) {
-  cargando(btn, true);
+/** Crea una rendición nueva (o abre el borrador vacío que ya exista). La usa también el botón "+". */
+export async function nuevaRendicion(btn) {
+  if (btn) cargando(btn, true);
   try {
     const d = await api('rend.crear');
     if (d.reutilizada) toast(`Abrimos tu rendición N° ${d.rendicion.n_rendicion}, que estaba vacía.`);
     location.hash = '#/rendicion/' + d.rendicion.id;
   } catch (err) {
-    cargando(btn, false);
     toast(err.message, 'error');
+  } finally {
+    if (btn) cargando(btn, false);
   }
 }
 
-function tarjetaRendicion(r) {
+function tarjetaRendicion(r, conTrabajador) {
   const n = r.n_lineas || 0;
   return `
     <li>
@@ -70,6 +139,7 @@ function tarjetaRendicion(r) {
           <span class="tr-numero">N° ${esc(r.n_rendicion)}</span>
           ${chipEstado(r.estado)}
         </div>
+        ${conTrabajador ? `<div class="tr-fila"><span class="tr-trabajador">${esc(r.nombre_trabajador)}</span></div>` : ''}
         <div class="tr-fila">
           <span class="sutil">${esc(fecha(r.fecha))} · ${n} ${n === 1 ? 'documento' : 'documentos'}</span>
           <span class="tr-total">${clp(r.total_gastos)}</span>
@@ -99,6 +169,8 @@ export async function vistaRendicion(raiz, ctx, id) {
   const actualizar = (nuevo) => {
     det = nuevo;
     raiz.innerHTML = htmlDetalle(det);
+    // El estado o los totales pudieron cambiar: los números del submenú se vuelven a pedir
+    Object.keys(conteos).forEach((k) => delete conteos[k]);
   };
   actualizar(det);
 
@@ -111,6 +183,10 @@ export async function vistaRendicion(raiz, ctx, id) {
     if (accion === 'nuevo-abono') formAbono(det, null, actualizar);
     if (accion === 'editar-abono') formAbono(det, det.abonos.find((a) => a.id === idItem), actualizar);
     if (accion === 'enviar') formEnviar(det, actualizar);
+    if (accion === 'aprobar') formAprobar(det, actualizar);
+    if (accion === 'rechazar') formRechazar(det, actualizar);
+    if (accion === 'pagar') formPagar(det, actualizar);
+    if (accion === 'relacion') relacionar(det, el, actualizar);
     if (accion === 'ver-respaldo') {
       const l = det.lineas.find((x) => x.id === idItem);
       verRespaldo({ linea_id: idItem }, l ? `Respaldo ${l.tipo}${l.folio ? ' N° ' + l.folio : ''}` : 'Respaldo');
@@ -141,11 +217,34 @@ function esEditable(r) {
   return EDITABLES.includes(r.estado) && r.rut_trabajador === estado.sesion.usuario.rut;
 }
 
-function htmlDetalle({ rendicion: r, lineas, abonos }) {
+function esPropia(r) {
+  return r.rut_trabajador === estado.sesion.usuario.rut;
+}
+
+/** Aviso de la observación de revisión, según el estado. */
+function htmlObservacion(r) {
+  if (!r.comentario_revisor) return '';
+  if (r.estado === 'Rechazada') {
+    return `<div class="aviso aviso-error">${icono('alerta')}<span><strong>Rechazada${r.revisado_por ? ' por ' + esc(r.revisado_por) : ''}:</strong> ${esc(r.comentario_revisor)}</span></div>`;
+  }
+  if (r.estado === 'Enviada') {
+    return `<div class="aviso aviso-info">${icono('info')}<span><strong>Observación del rechazo anterior:</strong> ${esc(r.comentario_revisor)}</span></div>`;
+  }
+  return `<div class="aviso aviso-info">${icono('info')}<span><strong>Comentario de revisión:</strong> ${esc(r.comentario_revisor)}</span></div>`;
+}
+
+function htmlDetalle({ rendicion: r, lineas, abonos, sugerencias = [] }) {
   const editable = esEditable(r);
+  const admin = tieneRol('admin');
   const nSR = lineas.filter((l) => l.tipo === 'S/R').length;
+  const max = r.max_documentos || 20;
+  const lleno = lineas.length >= max;
+  const porId = Object.fromEntries(lineas.map((l) => [l.id, l]));
+  const volver = admin && !esPropia(r)
+    ? `<a class="volver" href="#/revisar">${icono('atras')} Revisar rendiciones</a>`
+    : `<a class="volver" href="#/rendiciones">${icono('atras')} Mis rendiciones</a>`;
   return `
-    <a class="volver" href="#/rendiciones">${icono('atras')} Mis rendiciones</a>
+    ${volver}
 
     <section class="tarjeta cab-rend">
       <div class="cab-rend-top">
@@ -165,19 +264,25 @@ function htmlDetalle({ rendicion: r, lineas, abonos }) {
           ? esc(r.cuenta_bancaria)
           : '<span class="sutil">Sin cuenta registrada. Pide a Control de Gestión que la agregue.</span>'}</dd></div>
         ${r.fecha_envio ? `<div class="datos-ancho"><dt>Enviada</dt><dd>${esc(fechaHora(r.fecha_envio))}</dd></div>` : ''}
+        ${r.fecha_revision && (r.estado === 'Aprobada' || r.estado === 'Pagada')
+          ? `<div class="datos-ancho"><dt>Aprobada</dt><dd>${esc(fechaHora(r.fecha_revision))}${r.revisado_por ? ' · ' + esc(r.revisado_por) : ''}</dd></div>` : ''}
+        ${r.estado === 'Pagada' ? `<div class="datos-ancho"><dt>Pagada</dt><dd>${esc(fecha(r.fecha_pago))}${r.pagado_por ? ' · ' + esc(r.pagado_por) : ''}</dd></div>` : ''}
       </dl>
-      ${r.comentario_revisor ? `<div class="aviso aviso-info"><strong>Comentario de revisión:</strong> ${esc(r.comentario_revisor)}</div>` : ''}
+      ${htmlObservacion(r)}
     </section>
 
     ${htmlResumen(r)}
 
+    ${admin && r.estado === 'Enviada' && sugerencias.length ? htmlSugerencias(sugerencias, porId) : ''}
+
     <section class="seccion">
       <div class="seccion-cab">
-        <h2>Documentos <span class="contador">${lineas.length}</span></h2>
-        ${editable && lineas.length ? `<button type="button" class="btn btn-secundario btn-chico" data-accion="nueva-linea">${icono('mas')} Agregar</button>` : ''}
+        <h2>Documentos <span class="contador">${editable ? `${lineas.length}/${max}` : lineas.length}</span></h2>
+        ${editable && lineas.length ? `<button type="button" class="btn btn-secundario btn-chico" data-accion="nueva-linea" ${lleno ? 'disabled' : ''}>${icono('mas')} Agregar</button>` : ''}
       </div>
+      ${editable && lleno ? `<p class="aviso aviso-info">${icono('info')}<span>Llegaste al máximo de ${max} documentos. Envía esta rendición y crea una nueva para los demás gastos.</span></p>` : ''}
       ${lineas.length
-        ? `<ul class="items">${lineas.map((l) => itemLinea(l, editable)).join('')}</ul>`
+        ? `<ul class="items">${lineas.map((l) => itemLinea(l, editable, porId, admin && r.estado === 'Enviada')).join('')}</ul>`
         : `<div class="vacio vacio-chico">
              ${icono('documento', 'icono-grande')}
              <p>${editable ? 'Agrega las boletas, facturas, peajes y vouchers de esta rendición.' : 'Sin documentos.'}</p>
@@ -201,11 +306,76 @@ function htmlDetalle({ rendicion: r, lineas, abonos }) {
     ${editable
       ? `<div class="barra-accion">
            <button type="button" class="btn btn-primario btn-bloque btn-grande" data-accion="enviar" ${lineas.length ? '' : 'disabled'}>
-             ${icono('enviar')} Enviar rendición
+             ${icono('enviar')} ${r.estado === 'Rechazada' ? 'Reenviar rendición' : 'Enviar rendición'}
            </button>
            ${lineas.length ? '' : '<p class="ayuda centrado">Agrega al menos un documento para enviar.</p>'}
          </div>`
-      : `<p class="aviso aviso-info">${esc(textoEstado(r))}</p>`}`;
+      : admin && !esPropia(r) ? '' : `<p class="aviso aviso-info">${esc(textoEstado(r))}</p>`}
+    ${admin ? htmlAccionesAdmin(r, sugerencias) : ''}`;
+}
+
+/** Botones de revisión para el admin, según el estado. */
+function htmlAccionesAdmin(r, sugerencias) {
+  if (r.estado === 'Enviada') {
+    return `
+      <div class="barra-accion barra-revision">
+        <p class="sobretitulo">Revisión</p>
+        <div class="botones-revision">
+          <button type="button" class="btn btn-secundario texto-peligro btn-grande" data-accion="rechazar">${icono('cerrar')} Rechazar</button>
+          <button type="button" class="btn btn-primario btn-grande" data-accion="aprobar" ${sugerencias.length ? 'disabled' : ''}>${icono('check')} Aprobar</button>
+        </div>
+        ${sugerencias.length ? '<p class="ayuda centrado">Revisa primero los posibles gastos repetidos (arriba).</p>' : ''}
+      </div>`;
+  }
+  if (r.estado === 'Aprobada') {
+    return `
+      <div class="barra-accion barra-revision">
+        <p class="sobretitulo">Pago</p>
+        <button type="button" class="btn btn-primario btn-bloque btn-grande" data-accion="pagar">${icono('dinero')} Marcar como pagada</button>
+      </div>`;
+  }
+  return '';
+}
+
+/** Pre-relaciones voucher ↔ factura/boleta que el admin confirma o descarta. */
+function htmlSugerencias(sugerencias, porId) {
+  const desc = (l) => `${esc(l.tipo)}${l.folio ? ' N° ' + esc(l.folio) : ''} · ${esc(l.proveedor)} · ${esc(fecha(l.fecha_doc))}`;
+  return `
+    <section class="seccion tarjeta sugerencias">
+      <h2>${icono('alerta')} ¿Mismo gasto?</h2>
+      <p class="sutil texto-chico">Estos vouchers coinciden en monto y fecha con una factura o boleta de la rendición. Si son el mismo gasto, el voucher deja de sumar para no pagarlo dos veces.</p>
+      <ul class="lista-sugerencias">
+        ${sugerencias.map((s) => {
+          const v = porId[s.voucher_id];
+          const f = porId[s.linea_id];
+          if (!v || !f) return '';
+          return `
+            <li class="sugerencia">
+              <div class="sug-par">
+                <span><span class="badge badge-vou">VOU</span> ${desc(v)}</span>
+                <span><span class="badge badge-${claseTipo(f.tipo)}">${esc(f.tipo)}</span> ${desc(f)}</span>
+              </div>
+              <p class="sug-meta">${clp(v.monto)} · ${s.dias === 0 ? 'misma fecha' : s.dias === 1 ? '1 día de diferencia' : s.dias + ' días de diferencia'} · ${s.comercio_similar ? 'comercio parecido' : 'comercio distinto'}</p>
+              <div class="sug-botones">
+                <button type="button" class="btn btn-secundario btn-chico" data-accion="relacion" data-tipo="descartar" data-voucher="${esc(v.id)}" data-linea="${esc(f.id)}">No, son distintos</button>
+                <button type="button" class="btn btn-primario btn-chico" data-accion="relacion" data-tipo="confirmar" data-voucher="${esc(v.id)}" data-linea="${esc(f.id)}">Es el mismo gasto</button>
+              </div>
+            </li>`;
+        }).join('')}
+      </ul>
+    </section>`;
+}
+
+async function relacionar(det, btn, actualizar) {
+  const { tipo, voucher, linea } = btn.dataset;
+  cargando(btn, true);
+  try {
+    actualizar(await api('linea.relacionar', { rendicion_id: det.rendicion.id, voucher_id: voucher, linea_id: linea || '', accion: tipo }));
+    toast(tipo === 'confirmar' ? 'Relacionados: el voucher ya no suma al total.' : tipo === 'descartar' ? 'Sugerencia descartada.' : 'Relación deshecha: el voucher vuelve a sumar.');
+  } catch (err) {
+    cargando(btn, false);
+    toast(err.message, 'error');
+  }
 }
 
 function htmlResumen(r) {
@@ -222,10 +392,10 @@ function htmlResumen(r) {
 
 function textoEstado(r) {
   switch (r.estado) {
-    case 'Enviada': return 'Rendición enviada. Control de Gestión la revisará; te avisaremos si hay observaciones.';
+    case 'Enviada': return 'Rendición enviada. Control de Gestión la revisará; si hay algo que corregir, volverá a ti como Rechazada con la observación.';
     case 'Aprobada': return 'Rendición aprobada. Queda pendiente el pago.';
     case 'Pagada': return 'Rendición pagada' + (r.fecha_pago ? ` el ${fecha(r.fecha_pago)}.` : '.');
-    case 'Rechazada': return 'Rendición rechazada. Revisa el comentario de revisión.';
+    case 'Rechazada': return 'Rendición rechazada. Corrige lo indicado en la observación y vuelve a enviarla.';
     default: return 'Esta rendición no se puede modificar.';
   }
 }
@@ -234,19 +404,26 @@ function claseTipo(tipo) {
   return tipo === 'S/R' ? 'sr' : String(tipo).toLowerCase();
 }
 
-function itemLinea(l, editable) {
+/**
+ * porId: líneas de la rendición por id (para mostrar la relación voucher ↔ factura).
+ * puedeDeshacer: el admin puede deshacer una relación confirmada (rendición enviada).
+ */
+function itemLinea(l, editable, porId = {}, puedeDeshacer = false) {
   const etiqueta = editable ? 'button' : 'div';
-  const sub = [l.descripcion, l.movil_patente].filter(Boolean).join(' · ');
   const meta = [fecha(l.fecha_doc), l.folio ? `N° ${l.folio}` : '', l.tipo === 'S/R' ? 'Sin respaldo SII' : '']
     .filter(Boolean).join(' · ');
+  const rel = l.tipo === 'VOU' && l.relacion_estado === 'confirmada' ? porId[l.relacion_linea_id] : null;
   return `
     <li>
-      <${etiqueta} class="item" ${editable ? `type="button" data-accion="editar-linea" data-id="${esc(l.id)}"` : ''}>
+      <${etiqueta} class="item ${rel ? 'item-relacionado' : ''}" ${editable ? `type="button" data-accion="editar-linea" data-id="${esc(l.id)}"` : ''}>
         <span class="badge badge-${claseTipo(l.tipo)}">${esc(l.tipo)}</span>
         <span class="item-cuerpo">
           <span class="item-titulo">${esc(l.proveedor)}</span>
-          <span class="item-sub">${esc(sub)}</span>
+          ${l.descripcion ? `<span class="item-sub">${esc(l.descripcion)}</span>` : ''}
+          ${l.observaciones ? `<span class="item-obs">${esc(l.observaciones)}</span>` : ''}
           <span class="item-meta">${l.foto_file_id ? `<span class="item-adjunto" title="Con respaldo">${icono('clip')}</span>` : ''}${esc(meta)}</span>
+          ${rel ? `<span class="item-rel">Mismo gasto que ${esc(rel.tipo)}${rel.folio ? ' N° ' + esc(rel.folio) : ''}: no suma al total.${puedeDeshacer
+            ? ` <button type="button" class="btn-enlace" data-accion="relacion" data-tipo="deshacer" data-voucher="${esc(l.id)}">Deshacer</button>` : ''}</span>` : ''}
         </span>
         <span class="item-monto">${clp(l.monto)}</span>
         ${!editable && l.foto_file_id
@@ -370,8 +547,8 @@ function htmlFormLinea() {
       </label>
 
       <label class="campo">
-        <span>Móvil o patente <small class="sutil">(opcional)</small></span>
-        <input name="movil_patente" class="mayus" autocapitalize="characters" maxlength="30" placeholder="Ej.: MOVIL 131 o ABCD12">
+        <span>Observaciones <small class="sutil">(opcional)</small></span>
+        <textarea name="observaciones" rows="2" maxlength="300" placeholder="Cualquier detalle que ayude a revisar el gasto"></textarea>
       </label>
 
       <label class="campo" data-solo="VOU">
@@ -395,7 +572,7 @@ function leerFormLinea(form) {
     rut_emisor: tipo === 'FAC' || tipo === 'BOL' ? txt('rut_emisor') : '',
     proveedor: txt('proveedor').toUpperCase(),
     descripcion: txt('descripcion').toUpperCase(),
-    movil_patente: txt('movil_patente').toUpperCase(),
+    observaciones: txt('observaciones'),
     n_operacion: tipo === 'VOU' ? txt('n_operacion') : ''
   };
 }
@@ -794,7 +971,7 @@ function formLinea(det, linea, alGuardar) {
     form.rut_emisor.value = d.rut_emisor ? (validarRut(d.rut_emisor) ? formatoRut(d.rut_emisor) : d.rut_emisor) : '';
     form.proveedor.value = d.proveedor || '';
     form.descripcion.value = d.descripcion || '';
-    form.movil_patente.value = d.movil_patente || '';
+    form.observaciones.value = d.observaciones || '';
     form.n_operacion.value = d.n_operacion || '';
     aplicarTipo();
   }
@@ -1094,5 +1271,102 @@ function formEnviar(det, alGuardar) {
       cargando(btn, false);
       mostrarError(form, err.message, err.extra?.campo);
     }
+  });
+}
+
+/* ============================================================
+ * Revisión (admin): aprobar, rechazar y marcar pagada
+ * ============================================================ */
+
+/** Modal con formulario de revisión: arma el cuerpo, valida y llama a la acción del servidor. */
+function modalRevision(det, alGuardar, { titulo, cuerpo, boton, peligro = false, accion, datos, validar, exito }) {
+  const r = det.rendicion;
+  const m = abrirModal({
+    titulo,
+    cuerpo: `
+      <form id="form-revision" novalidate>
+        <dl class="resumen-envio">
+          <div><dt>Trabajador</dt><dd>${esc(r.nombre_trabajador)}</dd></div>
+          <div><dt>Documentos</dt><dd>${det.lineas.length}</dd></div>
+          <div><dt>Total gastos</dt><dd>${clp(r.total_gastos)}</dd></div>
+          <div><dt>Abonos</dt><dd>${clp(r.total_abonos)}</dd></div>
+          <div class="fuerte"><dt>${etiquetaSaldo(r.saldo)}</dt><dd>${clp(Math.abs(r.saldo))}</dd></div>
+        </dl>
+        ${cuerpo}
+        <p class="error-form" role="alert" hidden></p>
+      </form>`,
+    pie: `
+      <span class="espaciador"></span>
+      <button type="button" class="btn btn-secundario" data-cerrar>Cancelar</button>
+      <button type="submit" form="form-revision" class="btn ${peligro ? 'btn-peligro' : 'btn-primario'}">${boton}</button>`,
+    cerrarConFondo: false
+  });
+  const form = m.el.querySelector('form');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    limpiarErrores(form);
+    const d = datos(form);
+    const error = validar ? validar(d) : null;
+    if (error) return mostrarError(form, error[1], error[0]);
+    const btn = m.el.querySelector('[type=submit]');
+    cargando(btn, true);
+    try {
+      const nuevo = await api(accion, { id: r.id, ...d });
+      m.cerrar();
+      alGuardar(nuevo);
+      toast(exito);
+    } catch (err) {
+      cargando(btn, false);
+      mostrarError(form, err.message, err.extra?.campo);
+    }
+  });
+  return m;
+}
+
+function formAprobar(det, alGuardar) {
+  modalRevision(det, alGuardar, {
+    titulo: `Aprobar rendición N° ${det.rendicion.n_rendicion}`,
+    cuerpo: `
+      <label class="campo"><span>Comentario <small class="sutil">(opcional)</small></span>
+        <textarea name="comentario" rows="2" maxlength="500"></textarea>
+      </label>`,
+    boton: `${icono('check')} Aprobar`,
+    accion: 'rend.aprobar',
+    datos: (form) => ({ comentario: form.comentario.value.trim() }),
+    exito: 'Rendición aprobada.'
+  });
+}
+
+function formRechazar(det, alGuardar) {
+  const m = modalRevision(det, alGuardar, {
+    titulo: `Rechazar rendición N° ${det.rendicion.n_rendicion}`,
+    cuerpo: `
+      <label class="campo"><span>Observación <small class="sutil">(obligatoria)</small></span>
+        <textarea name="observacion" rows="3" maxlength="500" required placeholder="Qué debe corregir el trabajador. Ej.: falta la foto de la boleta N° 123."></textarea>
+        <small class="ayuda">La rendición vuelve al trabajador con esta observación; la corrige y la reenvía.</small>
+      </label>`,
+    boton: `${icono('cerrar')} Rechazar`,
+    peligro: true,
+    accion: 'rend.rechazar',
+    datos: (form) => ({ observacion: form.observacion.value.trim() }),
+    validar: (d) => (d.observacion.length < 5 ? ['observacion', 'Escribe la observación: qué debe corregir el trabajador.'] : null),
+    exito: 'Rendición rechazada. Volvió al trabajador con tu observación.'
+  });
+  requestAnimationFrame(() => m.el.querySelector('[name=observacion]')?.focus());
+}
+
+function formPagar(det, alGuardar) {
+  modalRevision(det, alGuardar, {
+    titulo: `Pagar rendición N° ${det.rendicion.n_rendicion}`,
+    cuerpo: `
+      <dl class="resumen-envio"><div class="datos-ancho"><dt>Cuenta</dt><dd>${esc(det.rendicion.cuenta_bancaria || 'Sin cuenta registrada')}</dd></div></dl>
+      <label class="campo"><span>Fecha de pago</span>
+        <input type="date" name="fecha_pago" value="${hoyIso()}" max="${hoyIso()}" required>
+      </label>`,
+    boton: `${icono('dinero')} Marcar como pagada`,
+    accion: 'rend.pagar',
+    datos: (form) => ({ fecha_pago: form.fecha_pago.value }),
+    validar: (d) => (!d.fecha_pago ? ['fecha_pago', 'Ingresa la fecha de pago.'] : d.fecha_pago > hoyIso() ? ['fecha_pago', 'La fecha de pago no puede ser futura.'] : null),
+    exito: 'Rendición marcada como pagada.'
   });
 }

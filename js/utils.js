@@ -251,6 +251,8 @@ const ICONOS = {
   derecha: '<path d="M9 18l6-6-6-6"/>',
   enviar: '<path d="M4 12l16-8-6 16-2-7-8-1z"/>',
   usuario: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
+  usuarios: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c1.2-3.5 3.7-5.2 6.5-5.2s5.3 1.7 6.5 5.2"/><path d="M15.5 4.8a3.5 3.5 0 010 6.4M17.5 14.9c1.8.6 3.2 2.2 4 5.1"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   alerta: '<path d="M12 3l10 18H2L12 3z"/><path d="M12 10v4M12 17.5v.5"/>',
   documento: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5M10 13h6M10 17h6"/>',
   dinero: '<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/>',
