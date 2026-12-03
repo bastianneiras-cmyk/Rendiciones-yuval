@@ -10,9 +10,9 @@
 
 const LADO_MAX_ENVIO = 1600;     // px del lado mayor de la foto que se sube
 const CALIDAD_JPEG = 0.7;
-const LADO_MAX_TIMBRE = 2400;    // más resolución ayuda a leer el PDF417
+const LADO_MAX_TIMBRE = 4096;    // resolución completa de la cámara: las barras del PDF417 son finas
 const MAX_PDF_BYTES = 6 * 1024 * 1024;
-const TIEMPO_MAX_TIMBRE_MS = 12000;
+const TIEMPO_MAX_TIMBRE_MS = 15000;
 const URL_ZXING = 'https://cdn.jsdelivr.net/npm/zxing-wasm@2/dist/es/reader/index.js';
 
 /* ============================================================
@@ -150,10 +150,18 @@ async function leerTimbreInterno(lienzo) {
   }
   const zxing = await import(/* @vite-ignore */ URL_ZXING);
   const leer = zxing.readBarcodes || zxing.readBarcodesFromImageData;
-  const datos = lienzo.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, lienzo.width, lienzo.height);
-  const res = await leer(datos, { formats: ['PDF417'], tryHarder: true, maxNumberOfSymbols: 2 });
-  const conTed = (res || []).find((r) => /<TED/i.test(r.text || ''));
-  return conTed ? conTed.text : null;
+  const ctx = lienzo.getContext('2d', { willReadFrequently: true });
+  const opciones = { formats: ['PDF417'], tryHarder: true, tryRotate: true, maxNumberOfSymbols: 2 };
+  const buscar = async (x, y, ancho, alto) => {
+    const res = await leer(ctx.getImageData(x, y, ancho, alto), opciones);
+    const conTed = (res || []).find((r) => /<TED/i.test(r.text || ''));
+    return conTed ? conTed.text : null;
+  };
+  // 1) Imagen completa. 2) Mitad inferior (en boletas y facturas el timbre va abajo): el lector la analiza más fino.
+  return (await buscar(0, 0, lienzo.width, lienzo.height))
+    || (lienzo.height > lienzo.width
+      ? await buscar(0, Math.round(lienzo.height * 0.45), lienzo.width, Math.round(lienzo.height * 0.55))
+      : null);
 }
 
 function conTiempoMaximo(promesa, ms) {
