@@ -1,9 +1,11 @@
 /**
- * app.js — Arranque, enrutador por hash, barra superior y barra de navegación inferior.
+ * app.js — Arranque, enrutador por hash y navegación.
  *
- * Inicio (#/rendiciones): panel central "Mis rendiciones" con sus estados.
- * Barra inferior: [admin: "Revisar" (submenú por estado)] · botón circular "+" (nueva rendición) ·
- * [admin: "Usuarios"] · "Cuenta" (cambiar PIN, cerrar sesión).
+ * Celular: barra superior ("Inicio") y barra inferior.
+ *   Inicio (#/rendiciones): panel central "Mis rendiciones" con sus estados.
+ *   Barra inferior: [admin: "Revisar" (submenú por estado)] · botón circular "+" (nueva rendición) ·
+ *   [admin: "Usuarios"] · "Cuenta" (cambiar PIN, cerrar sesión).
+ * Escritorio (≥ 960 px): todo va en la barra lateral izquierda (se puede contraer a solo íconos).
  */
 import { estado, tieneRol, actualizarUsuario } from './estado.js';
 import { api } from './api.js';
@@ -11,7 +13,7 @@ import { vistaLogin, vistaCambiarPin, cerrarSesion } from './auth.js';
 import { vistaListaRendiciones, vistaRevisar, vistaRendicion, nuevaRendicion, conteosPorEstado, cargarConteos, ESTADOS_REND } from './rendicion.js';
 import { vistaUsuarios } from './admin.js';
 import { vistaExportar } from './exportar.js';
-import { esc, iniciales, icono, toast } from './utils.js';
+import { esc, iniciales, icono, toast, esEscritorio, MEDIA_ESCRITORIO } from './utils.js';
 
 const RUTAS = [
   { patron: /^#\/login$/, vista: vistaLogin, publica: true },
@@ -50,8 +52,10 @@ async function navegar() {
   }
   if (!ruta || (ruta.rol && !tieneRol(ruta.rol))) return location.replace('#/rendiciones');
 
+  const sinNav = ruta.publica || (hash === '#/cambiar-pin' && s?.usuario.debe_cambiar_pin);
   pintarBarra(ruta.publica);
-  pintarNav(ruta.publica || hash === '#/cambiar-pin' && s?.usuario.debe_cambiar_pin, ruta.seccion);
+  pintarNav(sinNav, ruta.seccion);
+  pintarLateral(sinNav);
   const app = document.getElementById('app');
   const raiz = document.createElement('div');
   raiz.className = 'vista';
@@ -60,6 +64,8 @@ async function navegar() {
   const ctx = { esVigente: () => id === navegacion };
   try {
     await ruta.vista(raiz, ctx, ...params);
+    // Las listas actualizan los conteos por estado: se reflejan en la barra lateral
+    if (ctx.esVigente()) llenarConteosLateral();
   } catch (e) {
     if (!ctx.esVigente() || e.codigo === 'SESION_EXPIRADA') return;
     raiz.innerHTML = `
@@ -184,7 +190,158 @@ function cerrarSubmenu() {
   document.querySelectorAll('.nav-item[aria-expanded="true"]').forEach((b) => b.setAttribute('aria-expanded', 'false'));
 }
 
+/* ============================================================
+ * Barra lateral (escritorio). En el celular queda oculta por CSS.
+ * ============================================================ */
+
+const CLAVE_LATERAL = 'rend_lateral_contraida';
+/** Plural de cada estado para los enlaces de la barra lateral. */
+const PLURAL = { Borrador: 'Borradores', Enviada: 'Enviadas', Aprobada: 'Aprobadas', Pagada: 'Pagadas', Rechazada: 'Rechazadas' };
+let ultimaCargaConteos = 0;
+/** Contraída = solo íconos. Se recuerda entre visitas. */
+let contraida = (() => {
+  try {
+    return localStorage.getItem(CLAVE_LATERAL) === '1';
+  } catch {
+    return false;
+  }
+})();
+const lateralContraida = () => contraida;
+
+function pintarLateral(oculta) {
+  const lat = document.getElementById('lateral');
+  const mostrar = !oculta && !!estado.sesion;
+  lat.hidden = !mostrar;
+  document.body.classList.toggle('con-lateral', mostrar);
+  document.body.classList.toggle('lateral-contraida', mostrar && lateralContraida());
+  if (!mostrar) return;
+  const u = estado.sesion.usuario;
+  const admin = tieneRol('admin');
+  const actual = location.hash;
+
+  const item = (href, ico, texto, activo, clase = '') => `
+    <a class="lat-item ${clase} ${activo ? 'activo' : ''}" href="${href}" ${activo ? 'aria-current="page"' : ''} title="${esc(texto)}">
+      ${icono(ico)}<span class="lat-texto">${esc(texto)}</span>
+    </a>`;
+  const estadoItem = (base, clave, est, texto) => {
+    const href = `${base}/${est}`;
+    const activo = actual === href || (base === '#/revisar' && est === 'Enviada' && actual === base);
+    return `
+      <a class="lat-sub ${activo ? 'activo' : ''}" href="${href}" ${activo ? 'aria-current="page"' : ''}>
+        <span class="punto-estado punto-${est.toLowerCase()}" aria-hidden="true"></span>
+        <span class="lat-texto">${esc(texto)}</span>
+        <span class="lat-n" data-lat-n="${clave}:${est}"></span>
+      </a>`;
+  };
+  const mias = ESTADOS_REND.map((e) => estadoItem('#/rendiciones', 'mias', e, PLURAL[e])).join('')
+    + estadoItem('#/rendiciones', 'mias', 'Todas', 'Todas');
+  const revisar = ESTADOS_REND.filter((e) => e !== 'Borrador')
+    .map((e) => estadoItem('#/revisar', 'todas', e, e === 'Enviada' ? 'Por revisar' : PLURAL[e])).join('')
+    + estadoItem('#/revisar', 'todas', 'Todas', 'Todas');
+
+  lat.innerHTML = `
+    <div class="lat-cab">
+      <a class="lat-marca" href="#/rendiciones" title="Inicio">
+        <img src="img/icono-192.png" alt="" width="32" height="32">
+        <span class="lat-texto"><strong>Rendiciones</strong><small>Yuval SpA</small></span>
+      </a>
+      <button type="button" class="lat-icono-btn" data-lat-contraer
+        aria-label="${lateralContraida() ? 'Expandir menú' : 'Contraer menú'}" title="${lateralContraida() ? 'Expandir menú' : 'Contraer menú'}">
+        ${icono('panel')}
+      </button>
+    </div>
+    <div class="lat-acciones">
+      <button type="button" class="lat-nueva" data-nav="nueva" title="Nueva rendición">
+        ${icono('mas')}<span class="lat-texto">Nueva rendición</span>
+      </button>
+    </div>
+    <nav class="lat-cuerpo" aria-label="Navegación principal">
+      ${item('#/rendiciones', 'casa', 'Inicio', actual === '#/rendiciones')}
+      <div class="lat-grupo">
+        <div class="lat-etiqueta">Mis rendiciones</div>
+        ${item('#/rendiciones/Todas', 'documento', 'Mis rendiciones', actual.startsWith('#/rendiciones/'), 'lat-solo-contraida')}
+        <div class="lat-subs">${mias}</div>
+      </div>
+      ${admin ? `
+        <div class="lat-grupo">
+          <div class="lat-etiqueta">Revisar</div>
+          ${item('#/revisar', 'check', 'Revisar', actual.startsWith('#/revisar'), 'lat-solo-contraida')}
+          <div class="lat-subs">${revisar}</div>
+          ${item('#/exportar', 'descarga', 'Exportar a Excel', actual === '#/exportar')}
+        </div>
+        <div class="lat-grupo">
+          <div class="lat-etiqueta">Administración</div>
+          ${item('#/admin/usuarios', 'usuarios', 'Usuarios', actual === '#/admin/usuarios')}
+        </div>` : ''}
+    </nav>
+    <div class="lat-pie">
+      <div class="lat-menu" id="lat-menu" role="menu" hidden>
+        ${u.debe_cambiar_pin ? '' : `<a role="menuitem" href="#/cambiar-pin">${icono('candado')}<span>Cambiar PIN</span></a>`}
+        <button type="button" role="menuitem" data-salir>${icono('salir')}<span>Cerrar sesión</span></button>
+      </div>
+      <button type="button" class="lat-cuenta" data-lat-cuenta aria-haspopup="menu" aria-expanded="false" title="${esc(u.nombre)}">
+        <span class="avatar avatar-chico" aria-hidden="true">${esc(iniciales(u.nombre))}</span>
+        <span class="lat-texto lat-cuenta-texto">
+          <strong>${esc(u.nombre)}</strong>
+          <small>${esc(u.roles.join(' · '))}</small>
+        </span>
+        ${icono('arriba', 'lat-cuenta-flecha')}
+      </button>
+    </div>`;
+  lat.querySelector('[data-salir]').addEventListener('click', cerrarSesion);
+  llenarConteosLateral();
+  refrescarConteosLateral();
+}
+
+/** Pone en la barra lateral los conteos por estado ya conocidos. */
+function llenarConteosLateral() {
+  const lat = document.getElementById('lateral');
+  if (!lat || lat.hidden) return;
+  lat.querySelectorAll('[data-lat-n]').forEach((el) => {
+    const [clave, est] = el.dataset.latN.split(':');
+    const cuenta = conteosPorEstado(clave);
+    el.textContent = cuenta ? cuenta[est] || 0 : '';
+  });
+}
+
+/** Pide los conteos al servidor (solo en escritorio y como máximo cada 30 s). */
+function refrescarConteosLateral() {
+  if (!esEscritorio() || !estado.sesion || Date.now() - ultimaCargaConteos < 30000) return;
+  ultimaCargaConteos = Date.now();
+  const pedidos = [cargarConteos('mias')];
+  if (tieneRol('admin')) pedidos.push(cargarConteos('todas'));
+  Promise.allSettled(pedidos).then(llenarConteosLateral);
+}
+
+function cerrarMenuLateral() {
+  const menu = document.getElementById('lat-menu');
+  if (!menu || menu.hidden) return;
+  menu.hidden = true;
+  document.querySelector('[data-lat-cuenta]')?.setAttribute('aria-expanded', 'false');
+}
+
 document.addEventListener('click', (e) => {
+  // Barra lateral: contraer/expandir y menú de la cuenta
+  if (e.target.closest('[data-lat-contraer]')) {
+    contraida = !contraida;
+    try {
+      localStorage.setItem(CLAVE_LATERAL, contraida ? '1' : '0');
+    } catch { /* sin almacenamiento: dura hasta recargar */ }
+    pintarLateral(false);
+    document.querySelector('[data-lat-contraer]')?.focus({ preventScroll: true });
+    return;
+  }
+  const cuenta = e.target.closest('[data-lat-cuenta]');
+  if (cuenta) {
+    const menu = document.getElementById('lat-menu');
+    const abrir = menu.hidden;
+    menu.hidden = !abrir;
+    cuenta.setAttribute('aria-expanded', String(abrir));
+    if (abrir) menu.querySelector('a, button')?.focus({ preventScroll: true });
+    return;
+  }
+  if (!e.target.closest('.lat-menu') || e.target.closest('a, button')) cerrarMenuLateral();
+
   const btn = e.target.closest('[data-nav]');
   if (btn) {
     const id = btn.dataset.nav;
@@ -203,7 +360,17 @@ document.addEventListener('click', (e) => {
   if (!e.target.closest('.submenu') || e.target.closest('a, button')) cerrarSubmenu();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') cerrarSubmenu();
+  if (e.key === 'Escape') {
+    cerrarSubmenu();
+    cerrarMenuLateral();
+  }
+});
+// Al pasar de celular a escritorio (o al revés) cambia la navegación y la vista de inicio
+MEDIA_ESCRITORIO.addEventListener('change', () => {
+  cerrarSubmenu();
+  cerrarMenuLateral();
+  if (location.hash === '#/rendiciones') navegar();
+  else refrescarConteosLateral();
 });
 
 window.addEventListener('hashchange', navegar);

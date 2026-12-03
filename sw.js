@@ -4,7 +4,7 @@
  * Las llamadas a Apps Script (otro dominio, POST) nunca se cachean.
  * Al publicar cambios, sube VERSION para forzar la actualización.
  */
-const VERSION = 'rendiciones-v1.4.0-fase4';
+const VERSION = 'rendiciones-v1.5.0-escritorio';
 const ARCHIVOS = [
   './',
   './index.html',

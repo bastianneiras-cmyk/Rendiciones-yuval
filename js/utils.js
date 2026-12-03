@@ -266,8 +266,17 @@ const ICONOS = {
   descarga: '<path d="M12 4v11M7 10.5l5 5 5-5"/><path d="M5 20h14"/>',
   buscar: '<circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/>',
   timbre: '<path d="M4 5v14M7 5v14M10 5v14M14 5v14M16 5v14M20 5v14"/>',
-  chispa: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>'
+  chispa: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>',
+  panel: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/>',
+  salir: '<path d="M14 4h4a2 2 0 012 2v12a2 2 0 01-2 2h-4"/><path d="M10 16l-4-4 4-4M6 12h10"/>',
+  arriba: '<path d="M6 15l6-6 6 6"/>'
 };
+
+/** Pantalla de escritorio: la navegación va en la barra lateral izquierda (en el celular, barras superior e inferior). */
+export const MEDIA_ESCRITORIO = window.matchMedia('(min-width: 960px)');
+export function esEscritorio() {
+  return MEDIA_ESCRITORIO.matches;
+}
 
 export function icono(nombre, clase = '') {
   return `<svg class="icono ${clase}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONOS[nombre] || ''}</svg>`;

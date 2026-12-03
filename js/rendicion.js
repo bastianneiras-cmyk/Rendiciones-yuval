@@ -7,7 +7,7 @@ import { estado, tieneRol } from './estado.js';
 import {
   esc, clp, fecha, fechaHora, hoyIso, chipEstado, toast, abrirModal, confirmar, cargando,
   mostrarError, limpiarErrores, conectarMonto, conectarRut, validarRut, formatoRut, normalizarRut,
-  soloDigitos, formatoMiles, icono, TIPOS_DOC
+  soloDigitos, formatoMiles, icono, TIPOS_DOC, esEscritorio
 } from './utils.js';
 import { crearPadFirma } from './firma.js';
 import { elegirArchivo, prepararArchivo, leerTimbre, interpretarTed } from './captura.js';
@@ -63,7 +63,20 @@ let panelMiasAbierto = false;
  */
 export function vistaListaRendiciones(raiz, ctx, estadoRuta = '') {
   const filtro = decodeURIComponent(estadoRuta || '');
-  if (!filtro) return vistaPanelMias(raiz, ctx);
+  if (!filtro) {
+    // En escritorio los estados están en la barra lateral: el inicio muestra todas las rendiciones
+    if (!esEscritorio()) return vistaPanelMias(raiz, ctx);
+    return vistaListado(raiz, ctx, {
+      clave: 'mias',
+      titulo: 'Mis rendiciones',
+      accion: 'rend.listarMias',
+      base: '#/rendiciones',
+      filtro: '',
+      conTrabajador: false,
+      sinFiltros: true,
+      nueva: true
+    });
+  }
   return vistaListado(raiz, ctx, {
     clave: 'mias',
     titulo: filtro === 'Todas' ? 'Todas mis rendiciones' : PLURAL_ESTADO[filtro] || 'Mis rendiciones',
@@ -174,6 +187,7 @@ async function vistaListado(raiz, ctx, op) {
     <div class="encabezado-vista">
       <h1>${esc(op.titulo)}</h1>
       ${op.exportar ? `<a class="btn btn-secundario btn-chico" href="#/exportar">${icono('descarga')} Exportar</a>` : ''}
+      ${op.nueva ? `<button type="button" class="btn btn-primario btn-chico" data-nueva>${icono('mas')} Nueva rendición</button>` : ''}
     </div>
     ${op.sinFiltros ? '' : `<nav class="filtros" aria-label="Filtrar por estado">${chips(conteos[op.clave])}</nav>`}
     ${op.conTrabajador ? `
@@ -203,7 +217,7 @@ async function vistaListado(raiz, ctx, op) {
     cont.innerHTML = `
       <div class="vacio">
         ${icono('documento', 'icono-grande')}
-        <p><strong>Aún no tienes rendiciones.</strong><br>Toca el botón <strong>+</strong> para crear una y agregar tus boletas, facturas, peajes y vouchers.</p>
+        <p><strong>Aún no tienes rendiciones.</strong><br>${esEscritorio() ? 'Crea una' : 'Toca el botón <strong>+</strong> para crear una'} y agregar tus boletas, facturas, peajes y vouchers.</p>
         <button type="button" class="btn btn-primario" data-nueva>${icono('mas')} Crear mi primera rendición</button>
       </div>`;
     return;
